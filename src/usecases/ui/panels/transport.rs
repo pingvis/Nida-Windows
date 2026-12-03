@@ -332,14 +332,18 @@ fn clock(secs: f64) -> String {
 /// The transport for `clip`, `width` wide; a word of explanation when the
 /// input has none. `compact`, where there is no room for the whole row, it
 /// keeps the bar, ⏮ ⏪ ▶ ⏩ and the times — In, Out and Loop are in the
-/// clip's settings. Returns the width its controls take, whatever `width`
-/// is: the room the row needs.
+/// clip's settings — and, where even both times are too wide, the time left
+/// alone. `compact` gives the room the row may come to have — its column
+/// grows to what it needs — and both times are shown if they fit that, not
+/// if they fit `width` as it is now: shown by the width it has, a row once
+/// drawn short asked for no more and stayed short. Returns the width its
+/// controls take, whatever `width` is: the room the row needs.
 pub(super) fn render_transport(
     ui: &mut egui::Ui,
     clip: Option<(&DeckUIInfo, &VideoPlaybackUI)>,
     several_layers: bool,
     width: f32,
-    compact: bool,
+    compact: Option<f32>,
     actions: &mut UIActions,
 ) -> f32 {
     let mut needs = 0.0;
@@ -350,14 +354,24 @@ pub(super) fn render_transport(
             ui.set_width(width);
             let Some((deck, vp)) = clip else {
                 ui.add_space(8.0);
-                needs = ui
-                    .label(
-                        egui::RichText::new("No video or sound in this input to play")
-                            .small()
-                            .weak(),
+                // Cut short where the room is narrower than it; the room it
+                // needs is its whole length all the same.
+                let word: egui::WidgetText =
+                    egui::RichText::new("No video or sound in this input to play")
+                        .small()
+                        .weak()
+                        .into();
+                needs = word
+                    .clone()
+                    .into_galley(
+                        ui,
+                        Some(egui::TextWrapMode::Extend),
+                        f32::INFINITY,
+                        egui::TextStyle::Body,
                     )
-                    .rect
-                    .width();
+                    .size()
+                    .x;
+                ui.add(egui::Label::new(word).truncate());
                 return;
             };
             let seek = |actions: &mut UIActions, secs: f64| {
@@ -398,30 +412,32 @@ pub(super) fn render_transport(
                     } else {
                         vp.duration
                     };
-                    ui.label(egui::RichText::new(clock(vp.position)).monospace())
-                        .on_hover_text("Where the playhead is");
-                    ui.label(
-                        egui::RichText::new(format!("-{}", clock(out - vp.position)))
-                            .monospace()
-                            .weak(),
-                    )
-                    .on_hover_text("Left to play, to the out-point");
-                    if let Some(list) = &deck.playlist {
-                        let name = list
-                            .shown
-                            .and_then(|index| list.items.get(index))
-                            .map_or("Playlist clip", PlaylistItem::name);
-                        ui.add_space(12.0);
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            ui.add(
-                                egui::Label::new(egui::RichText::new(name).small().weak())
-                                    .truncate(),
-                            )
-                            .on_hover_text(name);
-                        });
-                        return;
+                    let gone = clock(vp.position);
+                    let left = format!("-{}", clock(out - vp.position));
+                    // Too narrow for both times, the one kept is what is left
+                    // to play.
+                    let both = compact.is_none_or(|room| {
+                        let font = egui::TextStyle::Monospace.resolve(ui.style());
+                        let wide = |text: &str| {
+                            ui.painter()
+                                .layout_no_wrap(
+                                    text.to_string(),
+                                    font.clone(),
+                                    egui::Color32::WHITE,
+                                )
+                                .size()
+                                .x
+                        };
+                        let buttons = ui.cursor().min.x - ui.max_rect().left();
+                        buttons + wide(&gone) + ui.spacing().item_spacing.x + wide(&left) <= room
+                    });
+                    if both {
+                        ui.label(egui::RichText::new(gone).monospace())
+                            .on_hover_text("Where the playhead is");
                     }
-                    if compact {
+                    ui.label(egui::RichText::new(left).monospace().weak())
+                        .on_hover_text("Left to play, to the out-point");
+                    if compact.is_some() {
                         return;
                     }
                     ui.add_space(6.0);
@@ -692,7 +708,7 @@ mod tile_tests {
                     Some((&deck, &vp)),
                     false,
                     400.0,
-                    false,
+                    None,
                     &mut UIActions::new(),
                 );
             });

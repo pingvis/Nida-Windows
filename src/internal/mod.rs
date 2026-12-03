@@ -38,6 +38,7 @@ pub mod rundown;
 pub mod scene;
 pub mod screen_capture;
 pub mod screen_rate;
+pub mod still;
 pub mod stream;
 pub mod streaming;
 pub mod surface;

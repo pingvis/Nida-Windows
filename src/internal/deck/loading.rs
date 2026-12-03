@@ -173,6 +173,7 @@ impl Effect {
                 self.pass_uniform_buffers = ready.pass_uniform_buffers;
                 self.imported_textures = ready.imported_textures;
                 self.preprocessor_textures = ready.preprocessor_textures;
+                self.coded_copy = ready.coded_copy;
                 self.build = EffectBuild::Ready;
             }
             Err(message) => self.build = EffectBuild::Failed(message),

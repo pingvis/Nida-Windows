@@ -660,8 +660,7 @@ fn render_moves(
             if ui
                 .add_enabled(
                     live.is_some(),
-                    egui::Button::new(text)
-                        .selected(on)
+                    super::presentation::over_the_talk(ui, egui::Button::new(text), text, on)
                         .min_size(egui::vec2(0.0, size.y)),
                 )
                 .on_hover_text(hover)

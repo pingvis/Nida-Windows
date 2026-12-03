@@ -521,7 +521,7 @@ pub(super) fn render_deck_column(
             Some((deck, playback)),
             false,
             350.0,
-            false,
+            None,
             actions,
         );
     }
