@@ -59,6 +59,23 @@ pub(super) fn handle_window_file_drop(ui: &egui::Ui, actions: &mut UIActions) {
     }
 }
 
+/// Files dropped onto a Playlist panel in its own window.
+pub(super) fn handle_playlist_window_drop(ui: &egui::Ui, data: &UIData, actions: &mut UIActions) {
+    let (hovered, dropped) = files(ui.ctx());
+    if (!hovered.is_empty() || !dropped.is_empty())
+        && super::playlist::take_drop(
+            ui.ctx(),
+            data,
+            fresh_pointer(ui.ctx()),
+            hovered.len(),
+            &dropped,
+            actions,
+        )
+    {
+        ui.ctx().request_repaint();
+    }
+}
+
 /// Where dropped files will land.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Target {

@@ -26,10 +26,16 @@ on air.
 | **Main Output** | The Main picture. Click it for the master's effects; right-click to send it to a bus |
 | **Switcher** | The buses |
 | **Rundown** | The show in order: steps taken with one press, and GO (see [Rundown](25-rundown.md)) |
+| **Playlist** | Clips, pictures, transport and transitions; choose the playlist from the selector |
 | **Audio Mixer** | Faders, meters, monitoring |
 | **Properties** | Settings of whatever is selected |
 | **Setup** | Tonemap, modulation, MIDI, stage layout, outputs |
 | **⏱ *timer*** | One per timer: start, pause, reset, its length (see [Timers](23-adding-inputs.md#timers)). Listed under **Layout ▸ Timers** |
+
+Open **Layout ▸ Panels ▸ Playlist**, or press **Pin to panels** in a playlist's
+editing window. Drag its tab beside any other panel, then save the layout
+to keep its position. The input tile's list button selects that playlist in
+the pinned panel. Files dropped onto it are added to the selected playlist.
 
 The Stage Editor and the Arrangement timeline open in place of the first
 channel view on screen (Channels, Layers or Inputs).
@@ -56,7 +62,7 @@ during a show can't rearrange the screen. Dividers still resize.
 ## Panels in windows of their own
 
 The **Switcher**, **Audio Mixer**, **Preview / Program**, **Main Output**,
-**Rundown**, **Presentations** and **timer** panels can each be in a window of
+**Rundown**, **Presentations**, **Playlist** and **timer** panels can each be in a window of
 their own — to put on another screen, moved and sized like any window.
 
 - **Open one**: drag its tab out of the panels, away from all of them; or

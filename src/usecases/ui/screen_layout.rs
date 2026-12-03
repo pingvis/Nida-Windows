@@ -41,6 +41,8 @@ pub enum Pane {
     /// Every lower third in the show: its names, each shown in one press,
     /// Show/Hide/Next, and its look.
     LowerThirds,
+    /// Clips, pictures and transport for a playlist input.
+    Playlist,
     /// The audio mixer.
     Audio,
     /// Whatever is selected: a deck's settings, a channel's or the master's
@@ -55,7 +57,7 @@ pub enum Pane {
 }
 
 impl Pane {
-    pub const ALL: [Self; 13] = [
+    pub const ALL: [Self; 14] = [
         Self::Library,
         Self::Channels,
         Self::Layers,
@@ -66,6 +68,7 @@ impl Pane {
         Self::Rundown,
         Self::Presentations,
         Self::LowerThirds,
+        Self::Playlist,
         Self::Audio,
         Self::Details,
         Self::Setup,
@@ -84,6 +87,7 @@ impl Pane {
             Self::Rundown => "Rundown",
             Self::Presentations => "Presentations",
             Self::LowerThirds => "Lower thirds",
+            Self::Playlist => "Playlist",
             Self::Audio => "Audio Mixer",
             Self::Details => "Properties",
             Self::Setup => "Setup",
@@ -110,6 +114,7 @@ impl Pane {
             Self::LowerThirds => {
                 "Every lower third: its names, each shown in one press, Show, Hide and Next"
             }
+            Self::Playlist => "Playlist clips, pictures, transport and transitions",
             Self::Audio => "Audio mixer: faders, meters, monitoring",
             Self::Details => "Settings of whatever is selected",
             Self::Setup => "Tonemap, modulation, MIDI, stage layout, outputs",
@@ -134,6 +139,7 @@ impl Pane {
                 | Self::Rundown
                 | Self::Presentations
                 | Self::LowerThirds
+                | Self::Playlist
                 | Self::Audio
                 | Self::Timer(_)
         )
@@ -1069,6 +1075,22 @@ mod tests {
 
     fn panes(dock: &DockState<Pane>) -> Vec<Pane> {
         dock.iter_all_tabs().map(|(_, p)| *p).collect()
+    }
+
+    #[test]
+    fn playlist_panel_survives_layout_persistence_and_put_back() {
+        let mut screen = ScreenLayout::default();
+        screen.open(Pane::Playlist);
+        let text = serde_json::to_string(&screen).unwrap();
+        let mut restored: ScreenLayout = serde_json::from_str(&text).unwrap();
+        assert!(restored.has(Pane::Playlist));
+        restored.open_in_window(Pane::Playlist);
+        let text = serde_json::to_string(&restored).unwrap();
+        let mut restored: ScreenLayout = serde_json::from_str(&text).unwrap();
+        assert!(restored.in_window(Pane::Playlist));
+        restored.put_back(Pane::Playlist);
+        assert!(has_pane(&restored.dock, Pane::Playlist));
+        assert!(!restored.in_window(Pane::Playlist));
     }
 
     /// A panel goes into a window of its own and back: out of the dock and

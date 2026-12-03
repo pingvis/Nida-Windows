@@ -697,6 +697,8 @@ pub fn render_ui(ui: &mut egui::Ui, data: &UIData) -> UIActions {
         });
     });
 
+    playlist::begin_frame(ui.ctx());
+
     // === PANELS: the dock, arranged by the screen layout ===
     let desk = egui::CentralPanel::default()
         .frame(egui::Frame::NONE.fill(ui.style().visuals.panel_fill))
@@ -761,6 +763,11 @@ pub fn render_ui(ui: &mut egui::Ui, data: &UIData) -> UIActions {
     for (pane, open) in std::mem::take(&mut actions.session.panel_requests) {
         if open {
             screen.open(pane);
+            if pane == crate::usecases::ui::screen_layout::Pane::Playlist {
+                if let Some(path) = screen.dock.find_tab(&pane) {
+                    let _ = screen.dock.set_active_tab(path);
+                }
+            }
         } else {
             screen.close(pane);
         }

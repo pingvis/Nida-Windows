@@ -16,6 +16,7 @@ use crate::engine::value::playlist::{
     MAX_TRANSITION_SECS, MIN_PICTURE_SECS,
 };
 use crate::engine::{EngineCommand, InputSource};
+use crate::usecases::ui::screen_layout::Pane;
 
 const PLAYING_GREEN: egui::Color32 = egui::Color32::from_rgb(40, 150, 60);
 const FAILED_RED: egui::Color32 = egui::Color32::from_rgb(220, 80, 80);
@@ -192,13 +193,19 @@ fn window_id() -> egui::Id {
     egui::Id::new("playlist_window")
 }
 
-fn rect_id() -> egui::Id {
-    egui::Id::new("playlist_window_rect")
+fn rect_id(ctx: &egui::Context) -> egui::Id {
+    egui::Id::new("playlist_window_rect").with(ctx.viewport_id())
 }
 
 /// Open the window on the playlist of deck `deck_uuid`.
 pub(super) fn open(ctx: &egui::Context, deck_uuid: &str) {
-    ctx.data_mut(|d| d.insert_temp(window_id(), deck_uuid.to_string()));
+    ctx.data_mut(|d| {
+        d.insert_temp(window_id(), deck_uuid.to_string());
+        d.insert_temp(
+            egui::Id::new("playlist_panel_selection"),
+            deck_uuid.to_string(),
+        );
+    });
 }
 
 fn showing(ctx: &egui::Context) -> Option<String> {
@@ -206,22 +213,30 @@ fn showing(ctx: &egui::Context) -> Option<String> {
 }
 
 fn close(ctx: &egui::Context) {
+    let rect_id = rect_id(ctx);
     ctx.data_mut(|d| {
         d.remove::<String>(window_id());
-        d.remove::<egui::Rect>(rect_id());
+        d.remove::<egui::Rect>(rect_id);
     });
 }
 
 /// Where the window is on screen, while it is open: files dropped there go
 /// into the list.
 fn window_rect(ctx: &egui::Context) -> Option<egui::Rect> {
-    showing(ctx)?;
-    ctx.data(|d| d.get_temp::<egui::Rect>(rect_id()))
+    let id = rect_id(ctx);
+    ctx.data(|d| d.get_temp::<egui::Rect>(id))
 }
 
 pub(super) fn render_playlist_window(ctx: &egui::Context, data: &UIData, actions: &mut UIActions) {
     take_chosen(ctx, data, actions);
     open_new_playlist(ctx, data);
+    if data.screen.has(Pane::Playlist) {
+        if showing(ctx).is_some() {
+            actions.session.panel_requests.push((Pane::Playlist, true));
+        }
+        ctx.data_mut(|d| d.remove::<String>(window_id()));
+        return;
+    }
     let Some(deck_uuid) = showing(ctx) else {
         return;
     };
@@ -243,13 +258,79 @@ pub(super) fn render_playlist_window(ctx: &egui::Context, data: &UIData, actions
         .default_size(egui::vec2(480.0, 460.0))
         .resizable(true)
         .collapsible(false)
-        .show(ctx, |ui| body(ui, &deck_uuid, list, data, actions));
+        .show(ctx, |ui| {
+            if ui
+                .button("Pin to panels")
+                .on_hover_text("Dock the playlist beside the other panels")
+                .clicked()
+            {
+                actions.session.panel_requests.push((Pane::Playlist, true));
+                close(ctx);
+            }
+            body(ui, &deck_uuid, list, data, actions);
+        });
     if let Some(window) = window {
-        ctx.data_mut(|d| d.insert_temp(rect_id(), window.response.rect));
+        publish_drop(ctx, window.response.rect, &deck_uuid);
     }
     if !open {
         close(ctx);
     }
+}
+
+/// Clear drop geometry before this viewport draws, so hidden tabs cannot take files.
+pub(super) fn begin_frame(ctx: &egui::Context) {
+    let rect_id = rect_id(ctx);
+    ctx.data_mut(|d| {
+        d.remove::<egui::Rect>(rect_id);
+    });
+}
+
+fn publish_drop(ctx: &egui::Context, rect: egui::Rect, deck_uuid: &str) {
+    let rect_id = rect_id(ctx);
+    let deck_id = egui::Id::new("playlist_drop_deck").with(ctx.viewport_id());
+    ctx.data_mut(|d| {
+        d.insert_temp(rect_id, rect);
+        d.insert_temp(deck_id, deck_uuid.to_string());
+    });
+}
+
+/// The same playlist controls in a movable, saved layout panel.
+pub(super) fn render_panel(ui: &mut egui::Ui, data: &UIData, actions: &mut UIActions) {
+    let decks: Vec<_> = data
+        .channels
+        .iter()
+        .flat_map(|ch| {
+            ch.decks
+                .iter()
+                .filter_map(move |deck| deck.playlist.as_ref().map(|list| (ch, deck, list)))
+        })
+        .collect();
+    let selection_id = egui::Id::new("playlist_panel_selection");
+    let selected = ui.ctx().data(|d| d.get_temp::<String>(selection_id));
+    let mut at = decks
+        .iter()
+        .position(|(_, deck, _)| Some(&deck.uuid) == selected.as_ref())
+        .unwrap_or(0);
+    let Some((ch, _, _)) = decks.get(at) else {
+        ui.label("No playlists — add a Playlist input to use this panel.");
+        return;
+    };
+    egui::ComboBox::from_id_salt("playlist_panel_input")
+        .selected_text(&ch.name)
+        .show_ui(ui, |ui| {
+            for (index, (ch, deck, _)) in decks.iter().enumerate() {
+                ui.selectable_value(&mut at, index, format!("{} — {}", ch.name, deck.name));
+            }
+        });
+    let (_, deck, list) = decks[at];
+    ui.ctx()
+        .data_mut(|d| d.insert_temp(selection_id, deck.uuid.clone()));
+    publish_drop(
+        ui.ctx(),
+        ui.max_rect().intersect(ui.clip_rect()),
+        &deck.uuid,
+    );
+    body(ui, &deck.uuid, list, data, actions);
 }
 
 fn body(
@@ -516,14 +597,7 @@ pub(super) fn render_deck_column(
     ui.label(egui::RichText::new("Playlist").strong());
     ui.horizontal(|ui| transport(ui, &deck.uuid, list, data, actions));
     if let Some(playback) = &deck.video_playback {
-        super::transport::render_transport(
-            ui,
-            Some((deck, playback)),
-            false,
-            350.0,
-            None,
-            actions,
-        );
+        super::transport::render_transport(ui, Some((deck, playback)), false, 350.0, None, actions);
     }
     let now = list
         .shown
@@ -723,7 +797,12 @@ pub(super) fn take_drop(
     dropped: &[PathBuf],
     actions: &mut UIActions,
 ) -> bool {
-    let (Some(pos), Some(rect), Some(deck_uuid)) = (pos, window_rect(ctx), showing(ctx)) else {
+    let deck_id = egui::Id::new("playlist_drop_deck").with(ctx.viewport_id());
+    let (Some(pos), Some(rect), Some(deck_uuid)) = (
+        pos,
+        window_rect(ctx),
+        ctx.data(|d| d.get_temp::<String>(deck_id)),
+    ) else {
         return false;
     };
     if !rect.contains(pos) {
@@ -801,6 +880,66 @@ mod tests {
             harness.run_steps(2);
         }
         actions
+    }
+
+    #[test]
+    fn pinning_requests_a_saved_layout_panel() {
+        let actions = window(&data(false), "Pin to panels");
+        assert!(actions
+            .session
+            .panel_requests
+            .contains(&(Pane::Playlist, true)));
+    }
+
+    #[test]
+    fn pinned_panel_plays_and_takes_files_only_while_visible() {
+        let data = data(false);
+        let deck = data.channels[0].decks[0].uuid.clone();
+        let mut actions = UIActions::new();
+        let mut harness = egui_kittest::Harness::builder()
+            .with_size(egui::vec2(700.0, 700.0))
+            .build_ui(|ui| {
+                begin_frame(ui.ctx());
+                render_panel(ui, &data, &mut actions);
+            });
+        harness.run_steps(2);
+        harness
+            .get_by_role_and_label(egui::accesskit::Role::Button, "▶")
+            .click();
+        harness.run_steps(2);
+        drop(harness);
+        assert!(actions.commands.iter().any(|c| matches!(c,
+            EngineCommand::SetPlaylistPlaying { deck_uuid, playing: true } if deck_uuid == &deck
+        )));
+
+        let ctx = egui::Context::default();
+        let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(200.0, 200.0));
+        publish_drop(&ctx, rect, &deck);
+        assert_eq!(window_rect(&ctx), Some(rect));
+        begin_frame(&ctx);
+        assert!(!take_drop(
+            &ctx,
+            &data,
+            Some(rect.center()),
+            1,
+            &[],
+            &mut actions
+        ));
+    }
+
+    #[test]
+    fn opening_a_pinned_playlist_activates_the_panel_without_a_popup() {
+        let mut data = data(false);
+        data.screen.open(Pane::Playlist);
+        let mut actions = UIActions::new();
+        let ctx = egui::Context::default();
+        open(&ctx, &data.channels[0].decks[0].uuid);
+        render_playlist_window(&ctx, &data, &mut actions);
+        assert!(showing(&ctx).is_none());
+        assert!(actions
+            .session
+            .panel_requests
+            .contains(&(Pane::Playlist, true)));
     }
 
     #[test]

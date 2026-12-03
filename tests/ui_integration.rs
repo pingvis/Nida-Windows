@@ -598,6 +598,62 @@ fn the_layout_menu_opens_a_closed_library() {
     assert!(screen.has(varda::usecases::ui::screen_layout::Pane::Library));
 }
 
+#[test]
+fn playlist_panel_opens_from_layout_and_survives_saving() {
+    use varda::usecases::ui::screen_layout::{Pane, ScreenLayout};
+    let mut harness = make_harness(UIData::test_fixture());
+    harness.get_by_label("Layout: Classic").click();
+    harness.run();
+    harness
+        .get_by_role_and_label(egui::accesskit::Role::CheckBox, "Playlist")
+        .click();
+    harness.run();
+    let screen = harness.state().screen_layout.clone().unwrap();
+    assert!(screen.has(Pane::Playlist));
+    let saved = serde_json::to_string(&screen).unwrap();
+    let mut restored: ScreenLayout = serde_json::from_str(&saved).unwrap();
+    assert!(restored.has(Pane::Playlist));
+    restored.open_in_window(Pane::Playlist);
+    let saved = serde_json::to_string(&restored).unwrap();
+    let mut restored: ScreenLayout = serde_json::from_str(&saved).unwrap();
+    assert!(restored.in_window(Pane::Playlist));
+    restored.put_back(Pane::Playlist);
+    assert!(restored.has(Pane::Playlist) && !restored.in_window(Pane::Playlist));
+}
+
+#[test]
+fn playlist_panel_pins_from_the_input_list_window() {
+    use varda::engine::value::playlist::{PlaylistItem, PlaylistSettings, PlaylistSnapshot};
+    use varda::usecases::ui::screen_layout::{Builtin, Pane, ScreenLayout};
+    let mut data = UIData::test_fixture();
+    data.screen = ScreenLayout::builtin(Builtin::Broadcast);
+    data.channels[0].decks[0].playlist = Some(PlaylistSnapshot {
+        items: vec![PlaylistItem::new("/show/intro.png")],
+        settings: PlaylistSettings::default(),
+        playing: false,
+        shown: Some(0),
+        coming: None,
+        next_ready: None,
+        failed: vec![],
+        remaining: None,
+    });
+    let mut harness = make_harness(data);
+    harness
+        .get_by_role_and_label(egui::accesskit::Role::Button, "☰")
+        .click();
+    harness.run();
+    harness
+        .get_by_role_and_label(egui::accesskit::Role::Button, "Pin to panels")
+        .click();
+    harness.run();
+    assert!(harness
+        .state()
+        .screen_layout
+        .as_ref()
+        .unwrap()
+        .has(Pane::Playlist));
+}
+
 // ── Select Master ───────────────────────────────────────────────────
 
 #[test]

@@ -56,6 +56,7 @@ impl egui_dock::TabViewer for Viewer<'_> {
             Pane::Rundown => super::rundown::render_rundown(ui, data, actions),
             Pane::Presentations => super::slides::render_slides_panel(ui, data, actions),
             Pane::LowerThirds => super::lower_third::render_panel(ui, data, actions),
+            Pane::Playlist => super::playlist::render_panel(ui, data, actions),
             Pane::Audio => super::audio_mixer::render_audio_mixer_section(ui, data, actions),
             Pane::Details => super::bottom_bar::render_bottom_panel(ui, data, actions),
             Pane::Setup => super::right_panel::render_setup(ui, data, actions),
@@ -92,6 +93,7 @@ impl egui_dock::TabViewer for Viewer<'_> {
             | Pane::Output
             | Pane::Timer(_) => [false, true],
             Pane::Details => [true, true],
+            Pane::Playlist => [false, true],
             Pane::Library | Pane::Channels | Pane::Layers | Pane::Inputs | Pane::Monitors => {
                 [false, false]
             }
@@ -282,6 +284,7 @@ fn render_window(
         // What its panel publishes for drops is this window's alone, made
         // again each pass (the main window's are cleared in its own).
         super::dnd::begin_fx_surface_frame(ui.ctx());
+        super::playlist::begin_frame(ui.ctx());
     }
     let mut put_back = false;
     egui::Panel::top(egui::Id::new(("panel_window_bar", pane)))
@@ -324,6 +327,9 @@ fn render_window(
     }
     if own && pane == Pane::Presentations {
         super::file_drop::handle_window_file_drop(ui, viewer.actions);
+    }
+    if own && pane == Pane::Playlist {
+        super::file_drop::handle_playlist_window_drop(ui, viewer.data, viewer.actions);
     }
     if own {
         super::keymap_shortcuts(ui, viewer.data, viewer.actions, was_typing);
