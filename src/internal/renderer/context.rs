@@ -3472,6 +3472,7 @@ mod tests {
             (RecordingCodec::HapAlpha, false),
         ] {
             let recording = OutputTarget::Recording {
+                encoder: Default::default(),
                 path: "take.mov".into(),
                 codec: codec.clone(),
                 audio_device: None,

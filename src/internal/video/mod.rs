@@ -7939,7 +7939,7 @@ mod tests {
             if let Some(frame) = handle.take_frame() {
                 came.push((
                     began.elapsed().as_secs_f64(),
-                    number_of(&frame.color_data, w),
+                    number_of(frame.color_data.cpu_bytes(), w),
                 ));
                 handle.recycle(frame);
             }
@@ -8010,7 +8010,7 @@ mod tests {
                 match handle.take_frame() {
                     None => empty += 1,
                     Some(taken) => {
-                        let number = number_of(&taken.color_data, w);
+                        let number = number_of(taken.color_data.cpu_bytes(), w);
                         if let Some(before) = last {
                             never += number.saturating_sub(before + 1);
                         }
