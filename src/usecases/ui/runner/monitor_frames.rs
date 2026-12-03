@@ -9,10 +9,16 @@
 //!
 //! So the engine copies each frame's monitored pictures, small, into a few
 //! pictures in turn, numbered ([`Frames`]); the window steps through them
-//! one a frame, a frame behind ([`step`]), whichever way the refreshes fall
-//! — copying the one it picks into a picture of its own while it holds the
-//! engine ([`Picker`]): drawn later, the frame itself could have been
-//! written over by then.
+//! one a frame, a frame behind ([`step`]), whichever way the refreshes fall.
+//! It copies the chosen frame into its own picture under the shared monitor
+//! lock ([`Picker`]), without borrowing the engine. Holding the engine made
+//! video freeze whenever the UI's nonblocking engine borrow failed.
+//!
+//! The producer can have one capture prepared but not published while the
+//! picker holds the lock. `available` leaves the pending producer slot clear.
+//! Preparing another capture requires that same lock, so the picker submits
+//! its copy before a later capture can reuse its slot. Queue submission order
+//! then keeps that copy ahead of later reuse, while the UI draws its own copy.
 
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -87,7 +93,7 @@ pub(super) fn step(shown: Option<u64>, oldest: u64, newest: u64) -> u64 {
 }
 
 /// The frames still to be had of `frames`, oldest first: those of its
-/// source not yet written over (two slots kept clear of the engine).
+/// source not yet written over, excluding the unpublished producer slot.
 pub(super) fn available(frames: &Frames) -> Option<(u64, u64)> {
     let newest = frames.newest?;
     let oldest = newest.saturating_sub(SLOTS - 2).max(frames.first_of_source);
@@ -104,7 +110,7 @@ pub(super) fn capture<'a>(
     source: impl Fn(Option<&str>) -> Option<(&'a wgpu::TextureView, u32, u32)>,
 ) {
     let mut pairs: Vec<(wgpu::TextureView, wgpu::Texture, wgpu::TextureView)> = Vec::new();
-    let mut written: Vec<(usize, u64)> = Vec::new();
+    let mut written: Vec<(usize, u64, Option<String>)> = Vec::new();
     {
         let mut shared = lock(share);
         for at in 0..2 {
@@ -142,14 +148,10 @@ pub(super) fn capture<'a>(
                 continue;
             };
             let seq = frames.newest.map_or(0, |n| n + 1);
-            if frames.source != want.channel || frames.newest.is_none() {
-                frames.source.clone_from(&want.channel);
-                frames.first_of_source = seq;
-            }
             #[allow(clippy::cast_possible_truncation)]
             let (target, target_view) = &frames.targets[(seq % SLOTS) as usize];
             pairs.push((view.clone(), target.clone(), target_view.clone()));
-            written.push((at, seq));
+            written.push((at, seq, want.channel));
         }
     }
     if pairs.is_empty() {
@@ -159,8 +161,14 @@ pub(super) fn capture<'a>(
     encoder.encode_into(context, &borrowed);
     // Shown from here: submitted, so a window's draw of it comes after.
     let mut shared = lock(share);
-    for (at, seq) in written {
+    for (at, seq, source) in written {
         if let Some(frames) = shared.frames[at].as_mut() {
+            // Publish identity and sequence together, after submission. The UI
+            // may now read this ring while the engine is preparing a capture.
+            if frames.source != source || frames.newest.is_none() {
+                frames.first_of_source = seq;
+                frames.source = source;
+            }
             frames.newest = Some(seq);
         }
     }
@@ -185,8 +193,8 @@ impl Picker {
     }
 
     /// Monitor `at`'s next frame of `frames`, copied into its own picture —
-    /// submitted now, while the engine is held, so the engine's later
-    /// writes come after it — and that picture's texture.
+    /// submitted while the shared monitor lock is held, ahead of later ring
+    /// reuse — and that picture's texture. No engine borrow is needed.
     pub(super) fn pick(
         &mut self,
         at: usize,
@@ -207,6 +215,13 @@ impl Picker {
             Some(before) if pick == before => steps.same_as_last += 1,
             Some(before) if pick > before + 1 => steps.skipped += 1,
             _ => {}
+        }
+        // Cached UI frames can now arrive while the engine is busy or stopped.
+        // The existing private copy is already correct; do no GPU work again.
+        if shown == Some(pick) {
+            if let Some((_, id)) = &self.copies[at] {
+                return Some(*id);
+            }
         }
         #[allow(clippy::cast_possible_truncation)]
         let (source, _) = frames.targets.get((pick % SLOTS) as usize)?;
@@ -255,6 +270,21 @@ impl Picker {
 #[cfg(test)]
 mod tests {
     use super::step;
+
+    /// The consumer now runs without the engine baton. A prepared capture
+    /// writes the slot after newest; the picker must never read that slot,
+    /// including startup, a slow UI, and recovery after an overwritten frame.
+    #[test]
+    fn a_pick_never_reads_the_unpublished_producer_slot() {
+        for newest in 0_u64..100 {
+            let oldest = newest.saturating_sub(super::SLOTS - 2);
+            for shown in std::iter::once(None).chain((0..=newest + 1).map(Some)) {
+                let pick = step(shown, oldest, newest);
+                assert!((oldest..=newest).contains(&pick));
+                assert_ne!(pick % super::SLOTS, (newest + 1) % super::SLOTS);
+            }
+        }
+    }
 
     /// A 16×16 picture of one colour, as the engine's frames are made, and
     /// writable here.
@@ -414,7 +444,7 @@ mod tests {
             assert_eq!(
                 super::available(main),
                 Some((3, 5)),
-                "two kept clear of the engine"
+                "the unpublished producer slot kept clear"
             );
         }
         super::lock(&share).wants[super::PREVIEW] = Some(super::Want {

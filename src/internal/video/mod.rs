@@ -1571,10 +1571,6 @@ fn show_period(interval: std::time::Duration, output_fps: &AtomicU32) -> std::ti
     }
 }
 
-/// How many of the show's frames a decode thread's own clock stands back
-/// after a draw has called it (see [`called_by_a_draw`]).
-const STANDS_BACK: u32 = 2;
-
 /// The longest a decode thread goes between two ticks of a clip that is not
 /// suspended: a little under the tenth of a second that
 /// `PlaybackState::advance_frame` counts a tick as at the most — past it the
@@ -1601,18 +1597,11 @@ fn tick_interval(suspended: bool, video_fps: f64, output_fps: &AtomicU32) -> std
 /// — a command that woke it between two ticks has the clock's next one a
 /// tick further off, and the tick's own work is time gone as well.
 fn wait_for_a_tick(
-    next_frame_at: &mut std::time::Instant,
-    interval: std::time::Duration,
+    clock: &cadence::DecodeClock,
     suspended: bool,
     since: std::time::Duration,
 ) -> std::time::Duration {
-    let wait = cadence::next_wait(*next_frame_at, std::time::Instant::now());
-    advance_frame_schedule(next_frame_at, interval);
-    if suspended {
-        wait
-    } else {
-        wait.min(TICKS_APART_AT_MOST.saturating_sub(since))
-    }
+    clock.wait(std::time::Instant::now(), suspended, since)
 }
 
 /// The show drew a frame and calls the thread to work at `now` (see
@@ -1629,16 +1618,14 @@ fn wait_for_a_tick(
 /// Gives back the time between the thread's ticks while the show calls
 /// them: the show's `period`.
 fn called_by_a_draw(
-    next_frame_at: &mut std::time::Instant,
+    clock: &mut cadence::DecodeClock,
     now: std::time::Instant,
     period: std::time::Duration,
     since_last: Option<std::time::Duration>,
     inboxes: &DecodeInboxes,
 ) -> std::time::Duration {
     inboxes.drawn.store(false, Ordering::Release);
-    let apart = since_last.map_or(period, |apart| apart.max(period));
-    *next_frame_at = now + (apart * STANDS_BACK).min(TICKS_APART_AT_MOST);
-    period
+    clock.drawn(now, period, since_last)
 }
 
 /// The interval a decode thread should run at: the source's own rate, bounded
@@ -1702,7 +1689,8 @@ fn video_decode_thread<P: FramePlayer>(
     inboxes: &DecodeInboxes,
 ) {
     let mut interval = tick_interval(false, fps, output_fps);
-    let mut next_frame_at = std::time::Instant::now() + interval;
+    let mut decode_clock =
+        cadence::DecodeClock::new(std::time::Instant::now(), interval, TICKS_APART_AT_MOST);
     let mut was_suspended = false;
     // The time between ticks: the thread's own, until the show's frames
     // call it (see `called_by_a_draw`).
@@ -1732,7 +1720,7 @@ fn video_decode_thread<P: FramePlayer>(
             // (The clip's own, should the renderer not have said its rate:
             // `interval` may still be a suspended thread's.)
             every = called_by_a_draw(
-                &mut next_frame_at,
+                &mut decode_clock,
                 std::time::Instant::now(),
                 show_period(tick_interval(false, fps, output_fps), output_fps),
                 inboxes.draws_apart(),
@@ -1751,8 +1739,17 @@ fn video_decode_thread<P: FramePlayer>(
         // frames after a resume are not paced against a deadline set while the
         // thread was idling — unless a draw calls this tick, and has set it.
         if was_suspended && !player.playback().suspended && !by_a_draw {
-            next_frame_at = std::time::Instant::now();
+            decode_clock.resume(std::time::Instant::now());
         }
+        // Consume a timer wake before decoding. Waiting against an already
+        // consumed slot at the end of the tick would cause an extra decode.
+        let wake = std::time::Instant::now();
+        interval = tick_interval(player.playback().suspended, fps, output_fps);
+        let late = wake.saturating_duration_since(decode_clock.deadline());
+        if late >= interval {
+            pacing_trace::emit("schedule_reset", late.as_secs_f64(), interval.as_secs_f64());
+        }
+        decode_clock.wake(wake, interval);
         let woke = was_suspended && !player.playback().suspended;
         was_suspended = player.playback().suspended;
         player
@@ -1813,7 +1810,7 @@ fn video_decode_thread<P: FramePlayer>(
         // Sleep until the next frame falls due, or wake early on a command.
         let suspended = player.playback().suspended;
         interval = tick_interval(suspended, fps, output_fps);
-        let wait = wait_for_a_tick(&mut next_frame_at, interval, suspended, ticked.elapsed());
+        let wait = wait_for_a_tick(&decode_clock, suspended, ticked.elapsed());
         let waited_at = std::time::Instant::now();
         match cmd_rx.recv_timeout(wait) {
             Ok(cmd) => {
@@ -7267,13 +7264,13 @@ mod tests {
         let inboxes = DecodeInboxes::default();
         inboxes.drawn.store(true, Ordering::Release);
         let now = std::time::Instant::now();
-        let mut next_frame_at = now;
+        let mut next_frame_at = cadence::DecodeClock::new(now, ms(20), TICKS_APART_AT_MOST);
         assert_eq!(
             called_by_a_draw(&mut next_frame_at, now, ms(20), None, &inboxes),
             ms(20)
         );
         assert_eq!(
-            next_frame_at,
+            next_frame_at.deadline(),
             now + ms(40),
             "the first draw: as the renderer says"
         );
@@ -7282,7 +7279,7 @@ mod tests {
             "the next draw calls again"
         );
         let stood_back = |since_last| {
-            let mut next_frame_at = now;
+            let mut next_frame_at = cadence::DecodeClock::new(now, ms(20), TICKS_APART_AT_MOST);
             let every =
                 called_by_a_draw(&mut next_frame_at, now, ms(20), Some(since_last), &inboxes);
             assert_eq!(
@@ -7290,7 +7287,7 @@ mod tests {
                 ms(20),
                 "the ticks are told the show's own frame time"
             );
-            next_frame_at - now
+            next_frame_at.deadline() - now
         };
         assert_eq!(
             stood_back(ms(30)),
@@ -7338,8 +7335,12 @@ mod tests {
         );
         assert_eq!(tick_interval(true, 5.0, &none), SUSPENDED_WAKE, "suspended");
         let waits = |from_now: u64, suspended, since: u64| {
-            let mut next_frame_at = std::time::Instant::now() + ms(from_now);
-            wait_for_a_tick(&mut next_frame_at, ms(40), suspended, ms(since))
+            let next_frame_at = cadence::DecodeClock::new(
+                std::time::Instant::now(),
+                ms(from_now),
+                TICKS_APART_AT_MOST,
+            );
+            wait_for_a_tick(&next_frame_at, suspended, ms(since))
         };
         let to_the_next = waits(30, false, 0);
         assert!(
@@ -7939,7 +7940,7 @@ mod tests {
             if let Some(frame) = handle.take_frame() {
                 came.push((
                     began.elapsed().as_secs_f64(),
-                    number_of(&frame.color_data, w),
+                    number_of(frame.color_data.cpu_bytes(), w),
                 ));
                 handle.recycle(frame);
             }
@@ -8010,7 +8011,7 @@ mod tests {
                 match handle.take_frame() {
                     None => empty += 1,
                     Some(taken) => {
-                        let number = number_of(&taken.color_data, w);
+                        let number = number_of(taken.color_data.cpu_bytes(), w);
                         if let Some(before) = last {
                             never += number.saturating_sub(before + 1);
                         }

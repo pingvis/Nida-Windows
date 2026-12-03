@@ -18,6 +18,8 @@ fn pipeline_measurement() {
     let hardware = std::env::var_os("VARDA_REQUIRE_HW_DECODE").is_some();
     let upload = std::env::var_os("VARDA_VIDEO_BENCH_UPLOAD").is_some();
     let mut player = VideoPlayer::open(&path, hardware).unwrap();
+    // This raw decode benchmark measures one file, not seamless loop splicing.
+    player.playback.loop_mode = LoopMode::OneShot;
     let gpu = upload.then(|| crate::renderer::context::GpuContext::new_headless().unwrap());
     let extent = wgpu::Extent3d {
         width: player.width,
@@ -70,7 +72,12 @@ fn pipeline_measurement() {
             "non-increasing presentation timestamp {at} after {previous}"
         );
         previous = at;
-        std::mem::swap(&mut player.decoded, &mut player.lookahead);
+        let next = player
+            .ahead
+            .pop_front()
+            .expect("decode_ahead queued a frame");
+        player.next.shown |= next.next_round;
+        player.decoded = next.frame;
         let on_engine = hwdecode::on_engine(&player.decoded);
         assert_eq!(
             on_engine, hardware,
