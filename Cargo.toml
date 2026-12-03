@@ -447,6 +447,8 @@ strip = "none"
 # Metal's presentDrawable:afterMinimumDuration: for even frame pacing on
 # ProMotion screens, which wgpu does not expose. See vendor/wgpu-hal/NIDA-PATCH.md.
 [patch.crates-io]
+# FFmpeg 9.1 CUDA array context declarations without a CUDA SDK.
+ffmpeg-sys-next = { path = "vendor/ffmpeg-sys-next" }
 wgpu-hal = { path = "vendor/wgpu-hal" }
 # cpal's CoreAudio layer, patched: its input callback asked the unit for its
 # format when the device's buffer size changed, and could deadlock with a
