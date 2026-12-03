@@ -12,6 +12,7 @@
 mod avf;
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 mod blackmagic;
+mod discovery;
 
 use crate::engine::value::camera::{CameraColour, CameraMatrix, CameraProfile, CameraRange};
 use crate::frame_picker::FramePicker;
@@ -1079,6 +1080,8 @@ pub struct CameraManager {
     /// Blackmagic's devices as last looked for (see
     /// [`CameraManager::blackmagic_changed`]).
     blackmagic_seen: u64,
+    /// Enumeration and format probing never run on a show frame.
+    discovery: discovery::Discovery<Scan>,
 }
 
 /// The OS camera effects on for this app: macOS Video Effects; none elsewhere.
@@ -1384,6 +1387,12 @@ struct Found {
     follows_signal: bool,
 }
 
+struct Scan {
+    found: Option<Vec<Found>>,
+    denied: bool,
+    effects: Vec<&'static str>,
+}
+
 impl Default for CameraManager {
     fn default() -> Self {
         Self::new()
@@ -1429,6 +1438,7 @@ impl CameraManager {
             effects_due: None,
             profile_passes: None,
             blackmagic_seen: 0,
+            discovery: discovery::Discovery::default(),
         }
     }
 
@@ -1475,15 +1485,21 @@ impl CameraManager {
     /// however devices are plugged in and out around it. Off a Mac, a camera
     /// already capturing keeps the formats read before: reading them opens
     /// the device, which would reconfigure it mid-picture.
-    pub fn scan_devices(&mut self) {
+    fn scan_devices(&mut self) {
         let started = Instant::now();
         if !self.initialized {
             return;
         }
         self.denied = !nokhwa::nokhwa_check();
         self.effects = read_video_effects();
-        let Some(found) = self.find_devices() else {
-            self.devices.clear();
+        let kept: Vec<_> = self
+            .devices
+            .iter()
+            .filter(|d| self.active.contains_key(&d.id) || self.opening.contains_key(&d.id))
+            .cloned()
+            .collect();
+        let Some(found) = Self::find_devices(&kept) else {
+            self.refresh_blackmagic();
             return;
         };
         self.list(found);
@@ -1491,6 +1507,54 @@ impl CameraManager {
             "[SOURCE LOAD] Camera scan and format discovery: {:.1} ms",
             started.elapsed().as_secs_f64() * 1000.0
         );
+    }
+
+    /// Request a reconnect/manual scan without waiting for the OS. Known
+    /// cameras keep their formats: probing opens a device, and a camera may
+    /// start capturing while this worker is running. Newly discovered devices
+    /// are probed before being published, so they cannot be opened meanwhile.
+    pub fn request_scan(&mut self) {
+        if !self.initialized {
+            return;
+        }
+        let kept = self.devices.clone();
+        if let Err(error) = self.discovery.start(move || {
+            let started = Instant::now();
+            let scan = Scan {
+                denied: !nokhwa::nokhwa_check(),
+                effects: read_video_effects(),
+                found: Self::find_devices(&kept),
+            };
+            log::debug!(
+                "[SOURCE LOAD] Background camera scan and format discovery: {:.1} ms",
+                started.elapsed().as_secs_f64() * 1000.0
+            );
+            scan
+        }) {
+            log::warn!("Could not start camera discovery: {error}");
+        }
+    }
+
+    /// Apply a completed listing, keeping device IDs and live captures. A
+    /// manual scan is consumed even when no show input awaits a camera.
+    pub fn poll_scan(&mut self) -> bool {
+        let Some(result) = self.discovery.take() else {
+            return false;
+        };
+        let Ok(scan) = result else {
+            log::warn!("Camera discovery stopped before returning a listing");
+            return false;
+        };
+        self.denied = scan.denied;
+        self.effects = scan.effects;
+        // A failed enumeration is not evidence that every camera vanished.
+        if let Some(found) = scan.found {
+            self.list(found);
+        }
+        // Native discovery may have advanced since the worker's snapshot,
+        // and must still work when Windows camera enumeration fails.
+        self.refresh_blackmagic();
+        true
     }
 
     /// The devices a scan found, each numbered — with the number it had
@@ -1543,8 +1607,8 @@ impl CameraManager {
 
     /// The devices plugged in, as `AVFoundation` lists them.
     #[cfg(target_os = "macos")]
-    #[allow(clippy::unused_self, clippy::unnecessary_wraps)]
-    fn find_devices(&self) -> Option<Vec<Found>> {
+    #[allow(clippy::unnecessary_wraps)]
+    fn find_devices(_kept: &[CameraDeviceInfo]) -> Option<Vec<Found>> {
         Some(
             avf::devices()
                 .into_iter()
@@ -1566,22 +1630,14 @@ impl CameraManager {
     /// The devices plugged in, as nokhwa lists them. Without camera access
     /// the formats are not read: opening a device fails then anyway.
     #[cfg(not(target_os = "macos"))]
-    // Windows still returns native inputs if WDM enumeration fails; Linux
-    // retains the common Option contract used by scan_devices.
-    #[cfg_attr(target_os = "windows", allow(clippy::unnecessary_wraps))]
-    fn find_devices(&self) -> Option<Vec<Found>> {
+    fn find_devices(kept: &[CameraDeviceInfo]) -> Option<Vec<Found>> {
         let allowed = nokhwa::nokhwa_check();
         if !allowed {
             log::warn!("No camera access: camera formats are not read");
         }
         let cameras = nokhwa::query(nokhwa::utils::ApiBackend::Auto)
             .map_err(|e| log::warn!("Camera enumeration failed: {e}"))
-            .ok();
-        // A WDM/Media Foundation failure must not hide native DeckLink inputs.
-        #[cfg(target_os = "windows")]
-        let cameras = cameras.unwrap_or_default();
-        #[cfg(not(target_os = "windows"))]
-        let cameras = cameras?;
+            .ok()?;
         Some(
             cameras
                 .iter()
@@ -1593,10 +1649,7 @@ impl CameraManager {
                     } else {
                         info.misc()
                     };
-                    let in_use = self
-                        .devices
-                        .iter()
-                        .find(|d| d.unique_id == unique_id && self.active.contains_key(&d.id));
+                    let in_use = kept.iter().find(|d| d.unique_id == unique_id);
                     let (formats, rates) = if let Some(d) = in_use {
                         (d.formats.clone(), d.rates.clone())
                     } else if allowed {

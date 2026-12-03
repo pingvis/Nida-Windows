@@ -347,6 +347,10 @@ impl VardaApp {
             Option<String>,
             Option<crate::camera::CameraMode>,
         );
+        let scanned = self.camera_manager.poll_scan();
+        if scanned {
+            self.warn_camera_access(self.camera_manager.access_denied());
+        }
         // A Blackmagic box plugged in or out, or told of by its discovery
         // after the first look: the cameras looked for again.
         if self.camera_manager.blackmagic_changed() {
@@ -397,12 +401,14 @@ impl VardaApp {
             return;
         }
         let now = std::time::Instant::now();
-        if self.camera_retry_at.is_some_and(|at| now < at) {
+        let due = self.camera_retry_at.is_none_or(|at| now >= at);
+        if due {
+            self.camera_retry_at = Some(now + std::time::Duration::from_secs(2));
+            self.camera_manager.request_scan();
+        }
+        if !due && !scanned {
             return;
         }
-        self.camera_retry_at = Some(now + std::time::Duration::from_secs(2));
-        self.camera_manager.scan_devices();
-        self.warn_camera_access(self.camera_manager.access_denied());
         // Each camera found: open already (another input shows it), its decks
         // shown at once; else started in the background — starting takes the
         // OS a moment the render loop does not wait for.

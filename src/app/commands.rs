@@ -2225,7 +2225,7 @@ impl VardaApp {
                 }
             }
             EngineCommand::RescanCameras => {
-                self.camera_manager.scan_devices();
+                self.camera_manager.request_scan();
                 CommandResult::Ok
             }
             EngineCommand::SetCameraColour { deck_uuid, colour } => {
