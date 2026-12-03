@@ -20,6 +20,7 @@ on:
     paths:
       - 'src/internal/renderer/**'
       - 'src/internal/camera/**'
+      - 'vendor/nokhwa-bindings-windows/**'
       - 'src/internal/decklink/**'
       - 'vendor/decklink-sdk/**'
       - 'src/internal/audio_mix/**'
@@ -31,6 +32,7 @@ on:
       - '.github/workflows/windows-release.yml'
   pull_request:
     paths:
+      - 'vendor/nokhwa-bindings-windows/**'
       - '.github/workflows/windows-release.yml'
       - 'scripts/windows/**'
       - 'scripts/ci/*windows*'
@@ -131,6 +133,8 @@ jobs:
         with:
           key: windows-release-browser
           cache-on-failure: true
+      - name: Test Windows camera frame-rate handling
+        run: cargo test --manifest-path vendor/nokhwa-bindings-windows/Cargo.toml --target-dir target
       - name: Build and verify browser-enabled portable package
         shell: pwsh
         env:

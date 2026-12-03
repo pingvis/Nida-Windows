@@ -457,3 +457,6 @@ coreaudio-rs = { path = "vendor/coreaudio-rs" }
 # output setting from then on, its own device silent
 # (vendor/cpal/NIDA-PATCH.md).
 cpal = { path = "vendor/cpal" }
+
+# Preserve native rational frame rates in Windows camera negotiation.
+nokhwa-bindings-windows = { path = "vendor/nokhwa-bindings-windows" }
