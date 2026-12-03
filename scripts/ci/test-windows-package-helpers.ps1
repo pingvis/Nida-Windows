@@ -7,6 +7,38 @@ function Assert-Throws([scriptblock]$Action, [string]$Expected) {
     try { & $Action | Out-Null } catch { $caught = $_ }
     if (!$caught -or $caught.Exception.Message -notlike "*$Expected*") { throw "Expected failure containing: $Expected" }
 }
+# Reproduce the publisher replacing 9.0 with 9.1 on its rolling latest release.
+function New-FfmpegAsset([string]$Version, [string]$Platform = 'win64', [string]$Flavor = 'gpl-shared') {
+    [pscustomobject]@{
+        name = "ffmpeg-n$Version-latest-$Platform-$Flavor-$Version.zip"
+        digest = 'sha256:' + ('a' * 64)
+        browser_download_url = "https://example.test/ffmpeg-$Version.zip"
+        updated_at = '2026-12-03T00:00:00Z'
+    }
+}
+$oldSdk = New-FfmpegAsset '9.0'
+$newSdk = New-FfmpegAsset '9.1'
+if ((Resolve-WindowsFfmpegAsset @($oldSdk)).name -ne $oldSdk.name) { throw 'Existing FFmpeg 9.0 SDK rejected.' }
+if ((Resolve-WindowsFfmpegAsset @($newSdk)).name -ne $newSdk.name) { throw 'Replacement FFmpeg 9.1 SDK rejected.' }
+$assets = @($oldSdk, $newSdk, (New-FfmpegAsset '8.1'), (New-FfmpegAsset '10.0'),
+    (New-FfmpegAsset '9.2' 'winarm64'), (New-FfmpegAsset '9.2' 'win64' 'lgpl-shared'), (New-FfmpegAsset '9.2' 'win64' 'gpl'),
+    [pscustomobject]@{ name = 'ffmpeg-master-latest-win64-gpl-shared.zip' },
+    [pscustomobject]@{ name = 'ffmpeg-n9.2-latest-win64-gpl-shared-9.1.zip' })
+if ((Resolve-WindowsFfmpegAsset $assets).name -ne $newSdk.name) { throw 'Wrong FFmpeg version/platform/flavor selected.' }
+if ((Resolve-WindowsFfmpegAsset @((New-FfmpegAsset '9.9'), (New-FfmpegAsset '9.10'))).name -notlike 'ffmpeg-n9.10-*') {
+    throw 'FFmpeg versions must be compared numerically.'
+}
+Assert-Throws { Resolve-WindowsFfmpegAsset @() } 'No stable FFmpeg 9.x'
+Assert-Throws { Resolve-WindowsFfmpegAsset @((New-FfmpegAsset '10.0')) } 'No stable FFmpeg 9.x'
+Assert-Throws { Resolve-WindowsFfmpegAsset @($newSdk, $newSdk) } 'same version'
+foreach ($badHash in @('', 'sha256:abc', ('sha512:' + ('a' * 64)))) {
+    $badSdk = New-FfmpegAsset '9.1'
+    $badSdk.digest = $badHash
+    Assert-Throws { Resolve-WindowsFfmpegAsset @($oldSdk, $badSdk) } 'published SHA256'
+}
+Assert-Throws { Resolve-WindowsFfmpegAsset @([pscustomobject]@{ name = $newSdk.name }) } 'published SHA256'
+Write-Host 'PASS: FFmpeg 9.0/9.1 rollover, numeric versions, platform/flavor/major filtering and mandatory SHA256.'
+
 $dependencies = @(ConvertFrom-DumpbinDependencies @('  Image has the following dependencies:', '    KERNEL32.dll', '    avcodec-63.dll', '  Image has the following delay load dependencies:', '    VCRUNTIME140.dll', '    kernel32.dll', '  Summary', '  1000 .data'))
 if (($dependencies -join ',') -ne 'avcodec-63.dll,kernel32.dll,vcruntime140.dll') { throw 'Dependency parser lost/doubled normal or delayed imports.' }
 $temporary = Join-Path ([IO.Path]::GetTempPath()) ([guid]::NewGuid().ToString('N'))

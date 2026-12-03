@@ -10,11 +10,12 @@ $ToolsDirectory = (Resolve-Path -LiteralPath $ToolsDirectory).Path
 $headers = @{ 'User-Agent' = 'Nida-Windows-build' }
 if ($env:GITHUB_TOKEN) { $headers['Authorization'] = "Bearer $env:GITHUB_TOKEN" }
 $release = Invoke-RestMethod 'https://api.github.com/repos/BtbN/FFmpeg-Builds/releases/tags/latest' -Headers $headers
-$asset = @($release.assets | Where-Object name -eq 'ffmpeg-n9.0-latest-win64-gpl-shared-9.0.zip')
-if ($asset.Count -ne 1 -or $asset[0].digest -notmatch '^sha256:([a-f0-9]{64})$') { throw 'FFmpeg 9 asset or its published SHA256 is unavailable.' }
-$expectedHash = $Matches[1]
+Import-Module (Join-Path $PSScriptRoot 'windows-package.psm1') -Force
+$asset = Resolve-WindowsFfmpegAsset -Assets $release.assets
+$expectedHash = $asset.digest.Substring(7)
+Write-Host "Selected FFmpeg SDK: $($asset.name)"
 $archive = Join-Path $ToolsDirectory 'ffmpeg.zip'
-Invoke-WebRequest $asset[0].browser_download_url -OutFile $archive
+Invoke-WebRequest $asset.browser_download_url -OutFile $archive
 if ((Get-FileHash $archive -Algorithm SHA256).Hash -ne $expectedHash) { throw 'FFmpeg archive checksum mismatch.' }
 $extract = Join-Path $ToolsDirectory 'ffmpeg-sdk'
 if (Test-Path $extract) { throw "Use a fresh tools directory: $extract exists." }
@@ -37,8 +38,8 @@ $clangArchive = Join-Path $ToolsDirectory 'libclang.zip'
 $clangRoot = Join-Path $ToolsDirectory 'libclang'
 Invoke-WebRequest 'https://api.nuget.org/v3-flatcontainer/libclang.runtime.win-x64/20.1.2/libclang.runtime.win-x64.20.1.2.nupkg' -OutFile $clangArchive
 Expand-Archive -LiteralPath $clangArchive -DestinationPath $clangRoot
-@{ ffmpeg_url = $asset[0].browser_download_url; ffmpeg_sha256 = $expectedHash
-   ffmpeg_published = $asset[0].updated_at; build_recipes = 'https://github.com/BtbN/FFmpeg-Builds'
+@{ ffmpeg_url = $asset.browser_download_url; ffmpeg_sha256 = $expectedHash
+   ffmpeg_published = $asset.updated_at; build_recipes = 'https://github.com/BtbN/FFmpeg-Builds'
 } | ConvertTo-Json | Set-Content (Join-Path $root 'nida-build-inputs.json') -Encoding utf8
 $env:FFMPEG_DIR = $root
 $env:LIBCLANG_PATH = Join-Path $clangRoot 'runtimes/win-x64/native'

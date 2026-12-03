@@ -80,4 +80,27 @@ function Copy-PackageDependencies {
     }
 }
 
-Export-ModuleMember -Function Resolve-WindowsReleaseVersion, Write-PackageChecksum, ConvertFrom-DumpbinDependencies, Get-PeDependencies, Find-PackageDependency, Copy-PackageDependencies
+# Stable Windows SDKs within FFmpeg 9; never use master, another major, or a static build.
+function Resolve-WindowsFfmpegAsset {
+    param([Parameter(Mandatory)][AllowEmptyCollection()][object[]]$Assets)
+    $candidates = @(
+        foreach ($asset in $Assets) {
+            if ($asset.name -cmatch '^ffmpeg-n(?<version>9\.\d+(?:\.\d+)?)-latest-win64-gpl-shared-\k<version>\.zip$') {
+                [pscustomobject]@{ Version = [version]$Matches['version']; Asset = $asset }
+            }
+        }
+    )
+    if (!$candidates.Count) { throw 'No stable FFmpeg 9.x Windows x64 GPL shared SDK is available.' }
+    $latest = @($candidates | Sort-Object Version -Descending)[0]
+    if (@($candidates | Where-Object Version -eq $latest.Version).Count -ne 1) {
+        throw 'Multiple FFmpeg SDK assets have the same version.'
+    }
+    $selected = $latest.Asset
+    $digest = $selected.PSObject.Properties['digest']
+    if (!$digest -or $digest.Value -cnotmatch '^sha256:[a-f0-9]{64}$') {
+        throw "FFmpeg SDK $($selected.name) has no valid published SHA256."
+    }
+    return $selected
+}
+
+Export-ModuleMember -Function Resolve-WindowsFfmpegAsset, Resolve-WindowsReleaseVersion, Write-PackageChecksum, ConvertFrom-DumpbinDependencies, Get-PeDependencies, Find-PackageDependency, Copy-PackageDependencies
