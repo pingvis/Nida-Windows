@@ -447,6 +447,8 @@ strip = "none"
 # Metal's presentDrawable:afterMinimumDuration: for even frame pacing on
 # ProMotion screens, which wgpu does not expose. See vendor/wgpu-hal/NIDA-PATCH.md.
 [patch.crates-io]
+# Preserve new FFmpeg 9.1 enum values in both conversion directions.
+ffmpeg-next = { path = "vendor/ffmpeg-next" }
 # FFmpeg 9.1 CUDA array context declarations without a CUDA SDK.
 ffmpeg-sys-next = { path = "vendor/ffmpeg-sys-next" }
 wgpu-hal = { path = "vendor/wgpu-hal" }

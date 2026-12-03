@@ -1870,6 +1870,30 @@ fn main() {
         // Unwrap the Result and panic on failure.
         .expect("Unable to generate bindings");
 
+    // Export enum availability from the actual SDK, including minor releases.
+    // ffmpeg-next propagates DEP_FFMPEG_* metadata into cfg features.
+    let generated = bindings.to_string();
+    for variant in [
+        "AV_SAMPLE_FMT_DSD",
+        "AV_PIX_FMT_CUARRAY",
+        "AV_PIX_FMT_XYZP12LE",
+        "AV_PIX_FMT_XYZP12BE",
+        "AV_FRAME_DATA_DOWNMIX_MATRIX",
+        "AV_FRAME_DATA_GAIN_MAP_PARAMS",
+        "AV_PKT_DATA_GAIN_MAP_PARAMS",
+        "AV_CODEC_ID_ASTC",
+        "AV_CODEC_ID_RW2",
+        "AV_CODEC_ID_IMM6",
+        "AV_CODEC_ID_PCM_DVDA",
+        "AV_CODEC_ID_PCM_PAMF",
+        "AV_CODEC_ID_ADPCM_RHETOREX",
+        "AV_CODEC_ID_ADPCM_IMA_CITRIX",
+        "AV_CODEC_ID_ITUT_T35",
+] {
+        let present = generated.contains(&format!("{variant} ="));
+        println!("cargo:has_{}={present}", variant.to_lowercase());
+    }
+
     // Write the bindings to the $OUT_DIR/bindings.rs file.
     bindings
         .write_to_file(output().join("bindings.rs"))
