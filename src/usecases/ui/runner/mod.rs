@@ -1356,6 +1356,12 @@ impl UIRunner {
         };
         self.ui_frames += 1;
         responsiveness::update_layout(&mut ui_data, &self.layout);
+        // Monitor pictures have their own bounded hand-off. A busy engine may
+        // delay the view model, but must not stop already rendered video from
+        // reaching the control window.
+        let t_part = std::time::Instant::now();
+        self.pick_monitor_frames(&mut ui_data);
+        self.part("monitor pictures", t_part);
         self.keep_screen_rate();
         self.keep_night_shift();
         let Some(window) = self.window else { return };
@@ -1469,7 +1475,16 @@ impl UIRunner {
             self.layout.screen.clone_from(screen);
         }
         self.queue_ui_actions(ui_actions, &ui_data);
-        self.with_ui_engine("applying what was done", Self::drain_ui_actions);
+        self.with_ui_engine("applying what was done", |this| {
+            this.drain_ui_actions();
+            // Encode the current thumbnails once, after all queued edits.
+            // Doing this in ui_after encoded the same frame once per delayed
+            // input batch, extending the engine hold when it was already busy.
+            let t_part = std::time::Instant::now();
+            this.sync_colour_pick();
+            this.encode_previews();
+            this.part("previews", t_part);
+        });
         let shown = self.last_shown.unwrap_or(Shown {
             target_fps: ui_data.target_fps,
             motion: self.ui_motion,
@@ -1620,9 +1635,9 @@ impl UIRunner {
     /// The Main and Preview monitors' next frames (see `monitor_frames`):
     /// say what the window shows — the cued input, the sizes drawn — and
     /// step each to the frame after the one it showed.
-    fn pick_monitor_frames(&mut self) {
-        let (Some(engine), Some(varda), Some(egui_renderer)) =
-            (&self.engine, &self.varda, self.egui_renderer.as_mut())
+    fn pick_monitor_frames(&mut self, data: &mut ui::UIData) {
+        let (Some(engine), Some(gpu), Some(egui_renderer)) =
+            (&self.engine, &self.gpu, self.egui_renderer.as_mut())
         else {
             self.monitor_picked = [None, None];
             return;
@@ -1632,8 +1647,8 @@ impl UIRunner {
             .layout
             .preview_channels()
             .first()
-            .and_then(|&ch| varda.mixer_ref().channels().get(ch))
-            .map(|ch| ch.uuid().to_string());
+            .and_then(|&ch| data.channels.iter().find(|c| c.ch_idx == ch))
+            .map(|ch| ch.uuid.clone());
         let drawn_px = &self.drawn_px;
         let drawn =
             |texture: Option<egui::TextureId>| texture.and_then(|t| drawn_px.get(&t).copied());
@@ -1675,10 +1690,15 @@ impl UIRunner {
             if wanted != Some(frames.source.clone()) {
                 continue;
             }
-            self.monitor_picked[at] =
-                self.monitor_picker
-                    .pick(at, frames, varda.gpu_context(), egui_renderer);
+            self.monitor_picked[at] = self.monitor_picker.pick(at, frames, gpu, egui_renderer);
         }
+        // Also replace the textures in a retained view model. Keeping the old
+        // model's monitor IDs would otherwise show a removed/cued-away input.
+        data.main_output_texture =
+            self.monitor_picked[monitor_frames::MAIN].or(self.main_output_texture);
+        data.preview_monitor_texture = self.monitor_picked[monitor_frames::PREVIEW]
+            .zip(self.layout.preview_channels().first().copied())
+            .map(|(texture, ch)| (ch, texture));
     }
 
     /// Say — now and then — that the engine thread kept the engine too long,
@@ -1841,8 +1861,8 @@ impl UIRunner {
         self.frame_order = super::state::ChannelOrder::of(varda_ref.mixer_ref().channels());
         self.layout
             .reanchor(&self.selection_anchor, &self.frame_order);
-        // The monitors' next frames, for the selection as it now is.
-        self.pick_monitor_frames();
+        // Publish the previous UI frame's picks. Picking the next pictures is
+        // independent of this engine borrow (including when it is unavailable).
         let stats = self.monitor_picker.stats();
         if let Some(varda) = self.varda.as_mut() {
             varda.set_control_monitors(stats);
@@ -1870,13 +1890,6 @@ impl UIRunner {
             );
             ui_data.clicker = crate::clicker::status();
         }
-        // The monitors' pictures stepped a show frame a window frame.
-        if let Some(main) = self.monitor_picked[monitor_frames::MAIN] {
-            ui_data.main_output_texture = Some(main);
-        }
-        ui_data.preview_monitor_texture = self.monitor_picked[monitor_frames::PREVIEW]
-            .zip(self.layout.preview_channels().first().copied())
-            .map(|(texture, ch)| (ch, texture));
         ui_data.saved_layouts = self.saved_layouts.layouts();
         ui_data.window_choices = self.window_choices.choices();
         if cfg!(target_os = "windows") {
@@ -2490,13 +2503,6 @@ impl UIRunner {
                 self.ui_parts.add("browser interaction", started.elapsed());
             }
         }
-
-        // Previews, gamma-encoded from the engine's latest frame for the
-        // thumbnails the UI draws.
-        let t_part = std::time::Instant::now();
-        self.sync_colour_pick();
-        self.encode_previews();
-        self.part("previews", t_part);
 
         let varda = self.varda.as_ref()?;
         crate::renderer::present_trace::TRACE.note(

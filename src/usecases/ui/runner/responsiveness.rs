@@ -223,4 +223,102 @@ mod tests {
             "UI admission waited {waited:?}"
         );
     }
+
+    /// The nonblocking view-model borrow can fail while rendered pictures are
+    /// already available. Main and Preview must still consume those pictures,
+    /// with no wait for the engine and no duplicate copy for a repeated frame.
+    #[test]
+    fn monitor_pictures_advance_while_the_engine_is_unavailable() {
+        use super::super::{engine_thread::EngineThread, monitor_frames, preview::PreviewEncoder};
+        let gpu = crate::renderer::GpuContext::new_headless().expect("GPU required");
+        let config = crate::testing::headless_config();
+        let app = Box::new(crate::app::VardaApp::new(gpu.clone(), &config).unwrap());
+        let mut runner = UIRunner::new(config);
+        runner.gpu = Some(gpu.clone());
+        runner.egui_renderer = Some(egui_wgpu::Renderer::new(
+            &gpu.device,
+            wgpu::TextureFormat::Rgba8Unorm,
+            egui_wgpu::RendererOptions::default(),
+        ));
+        runner.engine = Some(EngineThread::start(app, gpu.clone(), || {}));
+        // Keep the actual engine unavailable throughout every UI pick.
+        let app = runner.engine.as_ref().unwrap().baton().take().unwrap();
+        assert!(runner.varda.is_none());
+        let share = runner.engine.as_ref().unwrap().monitors().clone();
+        let mut data = UIData::test_fixture();
+        let channel = data.channels[0].uuid.clone();
+        runner.layout.selected_deck = None;
+        runner.layout.selected_channel = Some(data.channels[0].ch_idx);
+        runner.preview_monitor_shown = true;
+        let thumbnail = egui::TextureId::User(12345);
+        runner.main_output_texture = Some(thumbnail);
+        runner
+            .channel_preview_textures
+            .insert(data.channels[0].ch_idx, thumbnail);
+        runner.drawn_px.insert(thumbnail, [16, 16]);
+        {
+            let mut shared = monitor_frames::lock(&share);
+            shared.wants = [
+                Some(monitor_frames::Want {
+                    channel: None,
+                    drawn: Some([16, 16]),
+                }),
+                Some(monitor_frames::Want {
+                    channel: Some(channel),
+                    drawn: Some([16, 16]),
+                }),
+            ];
+        }
+        let encoder = PreviewEncoder::new(&gpu.device);
+        let source = gpu.create_compositing_texture(16, 16);
+        let view = source.create_view(&wgpu::TextureViewDescriptor::default());
+        for expected in 1..=4 {
+            monitor_frames::capture(&share, &encoder, &gpu, |_| Some((&view, 16, 16)));
+            runner.pick_monitor_frames(&mut data);
+            assert_ne!(data.main_output_texture, Some(thumbnail));
+            assert!(data.preview_monitor_texture.is_some());
+            let stats = runner.monitor_picker.stats();
+            assert_eq!(stats.main.shown, expected);
+            assert_eq!(stats.preview.shown, expected);
+            assert_eq!(stats.main.same_as_last, 0);
+            assert_eq!(stats.preview.skipped, 0);
+            // Both monitor textures remain visible in subsequent UI frames.
+            for id in runner.monitor_picked.iter().flatten() {
+                runner.drawn_px.insert(*id, [16, 16]);
+            }
+        }
+        let submits = gpu.submits.peek();
+        runner.pick_monitor_frames(&mut data);
+        assert_eq!(
+            gpu.submits.peek(),
+            submits,
+            "repeated pictures need no GPU copy"
+        );
+        assert_eq!(runner.monitor_picker.stats().main.same_as_last, 1);
+        // A retained model must not keep showing the previous selection.
+        runner.layout.selected_channel = None;
+        runner.pick_monitor_frames(&mut data);
+        assert!(data.preview_monitor_texture.is_none());
+        runner.layout.selected_channel = Some(data.channels[0].ch_idx);
+        data.channels[0].uuid = "new-source".into();
+        runner.pick_monitor_frames(&mut data);
+        assert!(
+            data.preview_monitor_texture.is_none(),
+            "old source is not the new cue"
+        );
+        monitor_frames::capture(&share, &encoder, &gpu, |_| Some((&view, 16, 16)));
+        runner.pick_monitor_frames(&mut data);
+        assert!(data.preview_monitor_texture.is_some());
+        assert_eq!(
+            monitor_frames::lock(&share).frames[monitor_frames::PREVIEW]
+                .as_ref()
+                .unwrap()
+                .source
+                .as_deref(),
+            Some("new-source")
+        );
+        assert!(runner.varda.is_none());
+        runner.engine.as_ref().unwrap().baton().put(app);
+        drop(runner.engine.take());
+    }
 }
