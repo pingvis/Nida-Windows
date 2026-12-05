@@ -10,6 +10,12 @@ Listen its basically just me at this point. I honestly dont care as long as the 
 
 ## Getting Set Up
 
+For playback, preview, output, camera, streaming, recording or release changes,
+read [AGENTS.md](AGENTS.md), the [paid-show incident report](docs/incidents/2026-12-live-show-performance.md),
+and the [live-production qualification contract](docs/live-production-qualification.md).
+The maintainer owns regression discovery and integrated qualification. Build,
+unit-test and packaging success alone do not establish paid-show readiness.
+
 Varda is written in Rust. Follow [Build from Source](docs/01-getting-started.md#build-from-source) in the manual to install system dependencies and get `cargo build --release` running, then:
 
 ```bash

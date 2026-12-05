@@ -1,0 +1,107 @@
+{
+  "date": "2026-12-05",
+  "binary": "debug test harness varda-3e953b26620c5a28.exe",
+  "release_performance_qualified": false,
+  "video_suite": {
+    "passed": 236,
+    "ignored": 12,
+    "failed": 0
+  },
+  "explicit_checks": [
+    "GPU playlist 135 seconds: 8015 GPU frames, 8 seeks, 1 reload, 2 items, peak RSS 343961600 bytes",
+    "Interlaced CPU fallback retains picture",
+    "Native H264/HEVC recording with audio",
+    "Recording workers stop/restart with unique files"
+  ],
+  "playback": [
+    {
+      "clip": "h264-1080p60.mp4",
+      "seconds": 30.0002429,
+      "ticks": 1800,
+      "distinct_frames": [
+        1800
+      ],
+      "empty_ticks": [
+        0
+      ],
+      "measured_drops": 0,
+      "delivery": [
+        {
+          "backpressure_events": 0,
+          "copy_wait_ns": 4416219400,
+          "downloaded_bytes": 0,
+          "dropped_frames": 60,
+          "fallback_reason": null,
+          "gpu_copies": 3722,
+          "gpu_frames": 1800,
+          "occupied_slots": 1,
+          "peak_slots": 2,
+          "uploaded_bytes": 0
+        }
+      ],
+      "cpu_core_percent": 16.82319712151397
+    },
+    {
+      "clip": "h264-4k60.mp4",
+      "seconds": 30.00056,
+      "ticks": 1800,
+      "distinct_frames": [
+        1375
+      ],
+      "empty_ticks": [
+        425
+      ],
+      "measured_drops": 425,
+      "delivery": [
+        {
+          "backpressure_events": 0,
+          "copy_wait_ns": 8486927700,
+          "downloaded_bytes": 0,
+          "dropped_frames": 485,
+          "fallback_reason": null,
+          "gpu_copies": 3722,
+          "gpu_frames": 1375,
+          "occupied_slots": 1,
+          "peak_slots": 2,
+          "uploaded_bytes": 0
+        }
+      ],
+      "cpu_core_percent": 15.31304748978019
+    }
+  ],
+  "remaining": [
+    "Physical scanout",
+    "Software/hardware streaming under show load",
+    "Two-hour soak",
+    "Optimized multi-clip and speed/refresh matrix"
+  ],
+  "optimized_4k_app": {
+    "binary_sha256": "9157F6D06C84C65DBE6AB967BFF50BB3F51880AC6284157BEBC9DC517573834C",
+    "headless": false,
+    "windowed_output": false,
+    "elapsed": 30.3771146,
+    "warmup_seconds": 10,
+    "render_fps": 60.24271969530641,
+    "main_fps": 60.24271969530641,
+    "main_skips": 0,
+    "main_repeats": 0,
+    "preview_fps": 0.0,
+    "preview_skips": 0,
+    "cpu_cores": 0.4145801918922214,
+    "video_drops": 0.0,
+    "gpu_frame_rate": 60.24271969530641,
+    "downloaded_bytes": 0.0,
+    "uploaded_bytes": 0.0,
+    "gpu_before": [
+      "name, pstate, utilization.gpu [%], clocks.current.graphics [MHz], clocks.current.memory [MHz], power.draw [W], temperature.gpu",
+      "NVIDIA GeForce RTX 2060 with Max-Q Design, P5, 69 %, 1455 MHz, 810 MHz, 26.72 W, 47.10"
+    ],
+    "gpu_after": [
+      "name, pstate, utilization.gpu [%], clocks.current.graphics [MHz], clocks.current.memory [MHz], power.draw [W], temperature.gpu",
+      "NVIDIA GeForce RTX 2060 with Max-Q Design, P5, 69 %, 1365 MHz, 810 MHz, 27.29 W, 51.40"
+    ],
+    "monitor_parts_present": true,
+    "physical_scanout_measured": false
+  },
+  "interpretation": "Debug 4K diagnostic delivered 1375/1800 distinct frames; optimized 4K app held approximately 60 fps with zero decoder drops or Main-monitor skips/repeats in one 30-second sample. Debug shortfall is not established as a release defect."
+}
