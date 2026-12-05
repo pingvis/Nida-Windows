@@ -8,6 +8,7 @@ Read before playback, preview, output, camera, streaming, recording or release w
 
 - [December 2026 paid-show incident](docs/incidents/2026-12-live-show-performance.md)
 - [Live-production qualification contract](docs/live-production-qualification.md)
+- [Upstream integration plan](docs/upstream-integration.md)
 - [Recorded preview repair and evidence](docs/preview-recovery.md), where present.
 
 These are repository instructions and records, not proof that the checkout or a

@@ -155,6 +155,21 @@ and [hybrid scope](../hybrid-video-pacing.md). Those files are branch records;
 if absent from a checkout, fetch the referenced history rather than assume the
 checks ran there. The shared policy below is independently readable on main.
 
+## Upstream integration lesson
+
+The fork integrated upstream playback work while retaining Windows-specific
+mechanisms. We qualified individual changes more thoroughly than the resulting
+Windows application under combined live load. Upstream reported a different
+shared frame-pacing fix and no Windows test machine. That leaves two decisions
+with different owners. Upstream leads on shared behavior. The fork owns Windows
+adaptations and verifies the integrated result on Windows before release.
+
+Upstream also described conflicts against squashed public history and proposals
+whose intended disposition differed from what had shipped. Track the commit
+that implements each change, its release status and the evidence needed to
+retire any overlapping fork patch. An open proposal, a stated intention and a
+released artifact represent different stages. See the [integration plan](../upstream-integration.md).
+
 ## Prevention, ownership and current closure state
 
 The maintainer agent owns every item below. No item delegates discovery to the
