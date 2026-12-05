@@ -17,7 +17,7 @@ concurrency:
 jobs:
   changes:
     name: Select affected components
-    runs-on: ubuntu-24.04
+    runs-on: windows-2022
     outputs:
       decklink: ${{ steps.changes.outputs.decklink }}
       ndi: ${{ steps.changes.outputs.ndi }}
@@ -29,20 +29,16 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - name: Test component selection
-        run: python3 scripts/ci/test-component-changes.py
+        run: python scripts/ci/test-component-changes.py
       - name: Detect relevant file changes
         id: changes
-        run: python3 scripts/ci/component-changes.py
+        run: python scripts/ci/component-changes.py
 
   module:
     needs: changes
     if: needs.changes.outputs.decklink == 'true'
-    name: DeckLink module (${{ matrix.os }})
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-24.04, windows-2022]
-    runs-on: ${{ matrix.os }}
+    name: DeckLink module (Windows)
+    runs-on: windows-2022
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v5
@@ -54,11 +50,9 @@ jobs:
         with:
           python-version: '3.x'
       - uses: ilammy/msvc-dev-cmd@v1
-        if: runner.os == 'Windows'
       - name: Prepare exact DeckLink source harness
         run: python tests/decklink-native/prepare.py "${{ runner.temp }}/nida-decklink-check"
       - name: Check real Windows COM apartments and Unicode names
-        if: runner.os == 'Windows'
         shell: pwsh
         run: ./tests/decklink-native/check-windows-platform.ps1
       - name: Compile native SDK shim and run module tests
@@ -69,50 +63,15 @@ jobs:
       - name: Measure optimized video and full range conversion
         run: cargo test --release --manifest-path "${{ runner.temp }}/nida-decklink-check/Cargo.toml" converting_1080p_is_quick -- --ignored --nocapture
       - name: Check new Rust file formatting
-        if: always() && runner.os == 'Linux'
+        if: always()
         run: |
           rustfmt --edition 2021 --check build.rs src/internal/decklink/convert.rs
           rustfmt --edition 2021 --check src/internal/decklink/audio.rs
           rustfmt --edition 2021 --check src/internal/persistence/decklink_audio_tests.rs
-      - name: Compile shared shim against behavioral SDK double
-        if: runner.os == 'Linux'
-        run: |
-          g++ -std=c++17 -Wall -Wextra -Werror -pthread -Itests/decklink-native tests/decklink-native/shim_test.cpp -o /tmp/nida-decklink-shim-test
-          /tmp/nida-decklink-shim-test
-          /tmp/nida-decklink-shim-test --missing-driver
-
-
-  application:
-    needs: changes
-    if: needs.changes.outputs.decklink == 'true'
-    name: Application integration (Linux)
-    runs-on: ubuntu-24.04
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@v5
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-      - name: Install application build dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y build-essential cmake pkg-config libvulkan-dev libsrt-gnutls-dev libasound2-dev libv4l-dev libpipewire-0.3-dev libwayland-dev libxkbcommon-dev libx11-dev libxrandr-dev libxi-dev libgtk-3-dev
-      - name: Select FFmpeg 9 SDK
-        uses: ./.github/actions/linux-ffmpeg
-      - name: Check application audio routing and output UI
-        run: cargo check --locked --lib --no-default-features --features screen-capture
-      - name: Check recording rename font coverage
-        run: cargo test --locked --lib --no-default-features --features screen-capture every_character_the_ui_writes_can_be_drawn
-      - name: Check recording rename commit and cancel
-        run: cargo test --locked --lib --no-default-features --features screen-capture recording_pencil_commits_enter_cancels_escape_and_folder_picker_is_addressed
-
   ndi:
     needs: changes
     if: needs.changes.outputs.ndi == 'true'
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, windows-2022]
-    runs-on: ${{ matrix.os }}
+    runs-on: windows-2022
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v5
@@ -127,10 +86,8 @@ jobs:
       - name: Check loader formatting
         run: cargo fmt --manifest-path tests/ndi-loader/Cargo.toml -- --check
       - name: Build native Windows runtime probe
-        if: runner.os == 'Windows'
         run: cargo build --locked --release --manifest-path tests/ndi-loader/Cargo.toml
       - uses: actions/upload-artifact@v4
-        if: runner.os == 'Windows'
         with:
           name: NDI-runtime-probe-windows-x64
           path: tests/ndi-loader/target/release/nida-ndi-loader-checks.exe

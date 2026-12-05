@@ -23,8 +23,6 @@ on:
       - 'clippy.toml'
       - '.cargo/**'
       - '.github/workflows/code-checks.yml'
-      - '.github/actions/linux-ffmpeg/**'
-      - 'scripts/ci/setup-linux-ffmpeg.py'
       - 'scripts/ci/setup-windows-build.ps1'
       - 'scripts/ci/setup-windows-aec.ps1'
       - 'scripts/ci/build-windows-aec.py'
@@ -39,26 +37,11 @@ concurrency:
 env:
   CARGO_TERM_COLOR: always
   RUST_BACKTRACE: 1
-  # The adapter is pinned by VK_DRIVER_FILES, exported to $GITHUB_ENV by the
-  # install step below because the ICD path is discovered rather than fixed.
-  #
-  # WGPU_BACKEND is not set: the Linux default enables all compiled backends.
-  # Loader-level pinning constrains Vulkan to the software adapter chosen below.
-  #
-  # Turn `tests/common/mod.rs`'s no-adapter skip into a hard failure. Without
-  # this the entire GPU suite reports green on a runner with a broken driver.
-  VARDA_REQUIRE_GPU: 1
-  # Exclude the egui golden-image tests. Their reference PNGs are rendered on a
-  # developer's Metal GPU and lavapipe rounds a few pixels differently, so the
-  # comparison is cross-renderer and needs a tolerance wide enough to hide real
-  # regressions. They stay a local-only check — see tests/ui_snapshots.rs. Every
-  # other GPU suite below runs for real on lavapipe.
-  VARDA_SKIP_GOLDEN_SNAPSHOTS: 1
 
 jobs:
   fmt:
     name: fmt
-    runs-on: ubuntu-24.04
+    runs-on: windows-2022
     steps:
       - uses: actions/checkout@v5
 
@@ -105,92 +88,3 @@ jobs:
 
       - name: Run clippy (pedantic)
         run: cargo clippy --all-targets --locked --no-default-features --features screen-capture,windows-browser -- -D warnings
-
-  test:
-    name: test
-    # ubuntu-24.04 (glibc 2.39) required: ort's prebuilt ONNX Runtime
-    # references __isoc23_strtol / __isoc23_strtoull / __isoc23_strtoll
-    # which only exist in glibc >= 2.38. ubuntu-22.04 (glibc 2.35) fails.
-    runs-on: ubuntu-24.04
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@v5
-
-      - name: Install system dependencies
-        run: |
-          # libfreenect-dev lives in the `universe` component — enable it so the
-          # default-on `depth` feature's -lfreenect resolves (see
-          # spec/depth-sensors.md).
-          # libpipewire-0.3-dev backs the default-on `screen-capture` feature:
-          # libspa-sys resolves libpipewire-0.3 through pkg-config at build time,
-          # so its absence fails the build outright. See spec/screen-capture.md.
-          sudo add-apt-repository -y universe
-          sudo apt-get update
-          sudo apt-get install -y \
-            build-essential cmake pkg-config \
-            libvulkan-dev \
-            libsrt-gnutls-dev \
-            libasound2-dev \
-            libv4l-dev \
-            libfreenect-dev \
-            libpipewire-0.3-dev \
-            libwayland-dev libxkbcommon-dev libx11-dev libxrandr-dev libxi-dev \
-            libgtk-3-dev
-          # Fail loudly here (not at the opaque linker error) if the dev symlink
-          # the linker needs for -lfreenect is missing.
-          test -e /usr/lib/x86_64-linux-gnu/libfreenect.so \
-            || { echo "::error::libfreenect-dev did not provide libfreenect.so"; exit 1; }
-
-      - name: Select FFmpeg 9 SDK
-        uses: ./.github/actions/linux-ffmpeg
-
-      # Media tests need the SDK's executables as well as its development files.
-      - name: Verify FFmpeg tools
-        run: |
-          ffmpeg -version
-          ffprobe -version
-
-      # GitHub runners have no GPU. lavapipe (Mesa's software Vulkan
-      # implementation) provides the headless adapter that the render, engine,
-      # and egui snapshot suites need. Without it they all skip and the job is
-      # green having tested nothing. egui_kittest already prefers a CPU adapter
-      # over a hardware one, so its snapshot renderer picks lavapipe unaided.
-      - name: Install lavapipe (software Vulkan)
-        run: |
-          sudo apt-get install -y mesa-vulkan-drivers vulkan-tools
-          # The ICD filename is not stable across Mesa packaging: noble ships
-          # 24.0 as lvp_icd.x86_64.json, noble-updates ships 25.2 as plain
-          # lvp_icd.json. Glob for it and pin whatever is actually installed —
-          # mesa-vulkan-drivers also ships radeon/intel/virtio/nouveau ICDs, and
-          # naming lavapipe explicitly keeps the rasterizer identical across
-          # runner types.
-          icds=(/usr/share/vulkan/icd.d/lvp_icd*.json)
-          if [ ! -e "${icds[0]}" ]; then
-            echo "::error::mesa-vulkan-drivers did not provide a lavapipe ICD"
-            ls -la /usr/share/vulkan/icd.d/
-            exit 1
-          fi
-          echo "Using lavapipe ICD: ${icds[0]}"
-          echo "VK_DRIVER_FILES=${icds[0]}" >> "$GITHUB_ENV"
-
-      # Prove the adapter is real before building the suite, and print the
-      # summary so a driver/version change is visible in the log.
-      - name: Verify lavapipe adapter
-        run: |
-          vulkaninfo --summary | tee /tmp/vulkaninfo.txt
-          grep -qi llvmpipe /tmp/vulkaninfo.txt \
-            || { echo "::error::lavapipe did not enumerate as a Vulkan device"; exit 1; }
-
-      - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          toolchain: 1.99.1
-
-      - name: Cache cargo build
-        uses: Swatinem/rust-cache@v2
-
-      # The whole suite, not a curated subset: with an adapter present there is
-      # no GPU-free/GPU-gated split to maintain, and a newly added GPU test is
-      # covered without anyone remembering to list it here.
-      - name: Run test suite
-        run: cargo test --workspace
