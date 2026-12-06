@@ -105,37 +105,95 @@ const RETIRE_LIMIT: Duration = Duration::from_secs(60);
 impl InFlightCopy {
     /// `signalled` says whether the queue accepted the completion signal for
     /// this copy. If it did not, the fence would never reach `serial`, so the
-    /// signal is asked for once more here; if that fails too, or the copy has
-    /// still not completed after [`RETIRE_LIMIT`], the holder is leaked rather
-    /// than released while the GPU may still use it, and the thread ends.
+    /// signal is asked for once more here (see [`await_retirement`]). A copy
+    /// that still cannot be shown complete is leaked, never released while
+    /// the GPU may use it, and the thread ends.
     fn retire(self, signalled: bool) {
         std::thread::spawn(move || {
-            // SAFETY: the queue, fence and device are owned COM references
-            // retained by this holder; signalling an already-reached or
-            // repeated value is harmless.
-            let signalled =
-                signalled || unsafe { self.queue.Signal(&self.fence, self.serial) }.is_ok();
-            let started = Instant::now();
-            loop {
-                let completed = unsafe { self.fence.GetCompletedValue() };
-                if (completed >= self.serial && completed != u64::MAX)
-                    || unsafe { self.device.GetDeviceRemovedReason() }.is_err()
-                {
-                    drop(self);
-                    return;
-                }
-                if !signalled || started.elapsed() >= RETIRE_LIMIT {
+            let outcome = await_retirement(
+                signalled,
+                // SAFETY: the queue and fence are COM references this holder
+                // owns; repeating a fence value already reached is harmless.
+                || unsafe { self.queue.Signal(&self.fence, self.serial) }.is_ok(),
+                || {
+                    // SAFETY: owned fence and device references.
+                    let completed = unsafe { self.fence.GetCompletedValue() };
+                    (completed >= self.serial && completed != u64::MAX)
+                        || unsafe { self.device.GetDeviceRemovedReason() }.is_err()
+                },
+                RETIRE_LIMIT,
+                Duration::from_millis(10),
+            );
+            match outcome {
+                Retirement::Released => drop(self),
+                Retirement::Leaked => {
                     log::error!(
                         "GPU video copy {} never completed; its native resources are leaked \
                          rather than released while possibly in use",
                         self.serial
                     );
                     std::mem::forget(self);
-                    return;
                 }
-                std::thread::sleep(Duration::from_millis(10));
             }
         });
+    }
+}
+
+/// What becomes of a retired copy's native objects.
+#[derive(Debug, PartialEq, Eq)]
+enum Retirement {
+    /// The copy completed (or the device is gone): safe to release.
+    Released,
+    /// Completion can no longer be observed: keep everything alive forever.
+    Leaked,
+}
+
+/// Wait for a retired copy. An unsignalled copy is signalled once more with
+/// `resignal`; if that fails too, nothing can ever complete it. `done` is
+/// polled every `poll` for at most `limit`.
+fn await_retirement(
+    signalled: bool,
+    resignal: impl FnOnce() -> bool,
+    done: impl Fn() -> bool,
+    limit: Duration,
+    poll: Duration,
+) -> Retirement {
+    let signalled = signalled || resignal();
+    let started = Instant::now();
+    loop {
+        if done() {
+            return Retirement::Released;
+        }
+        if !signalled || started.elapsed() >= limit {
+            return Retirement::Leaked;
+        }
+        std::thread::sleep(poll);
+    }
+}
+
+/// `event` kept, or a new one when a failed copy took it and the decoder
+/// waits on events (`use_events`) rather than the polling fallback.
+fn renewed(event: Option<CopyCompletion>, use_events: bool) -> Option<CopyCompletion> {
+    if use_events && event.is_none() {
+        CopyCompletion::new()
+    } else {
+        event
+    }
+}
+
+/// A new reference to `frame`'s buffers (for a D3D12 frame, its decoder
+/// surface and frames context), held until a copy from it retires.
+/// `Video::clone` cannot do this for a hardware frame: it allocates a CPU
+/// frame, which fails for D3D12, and copies only the properties.
+fn referenced(
+    frame: &ffmpeg::util::frame::video::Video,
+) -> Result<ffmpeg::util::frame::video::Video> {
+    // SAFETY: `frame` is a valid AVFrame; av_frame_clone adds references to
+    // its buffers and hw_frames_ctx, and the new frame is owned by the result.
+    unsafe {
+        let cloned = ffmpeg::ffi::av_frame_clone(frame.as_ptr());
+        ensure!(!cloned.is_null(), "Cannot reference the decoder frame");
+        Ok(ffmpeg::util::frame::video::Video::wrap(cloned))
     }
 }
 
@@ -617,15 +675,7 @@ impl GpuDecoder {
             list.Close()?;
         }
         // Keep the decoder's surface referenced until the copy retires.
-        // `Video::clone` cannot do this for a hardware frame: it allocates a
-        // CPU frame (which fails for D3D12) and copies only the properties.
-        // SAFETY: `frame` is a valid AVFrame; av_frame_clone adds references
-        // to its buffers and hw_frames_ctx, and the result is owned here.
-        let decoder_frame = unsafe {
-            let cloned = ffmpeg::ffi::av_frame_clone(frame.as_ptr());
-            ensure!(!cloned.is_null(), "Cannot reference the decoder frame");
-            ffmpeg::util::frame::video::Video::wrap(cloned)
-        };
+        let decoder_frame = referenced(frame)?;
         self.serial += 1;
         let serial = self.serial;
         let copy = InFlightCopy {
@@ -744,9 +794,7 @@ impl GpuDecoder {
     /// A failed copy keeps (or dropped) the event it was waiting on; make a
     /// new one so later copies are not left on the polling fallback.
     fn renew_completion_event(&mut self) {
-        if self.use_events && self.completion_event.is_none() {
-            self.completion_event = CopyCompletion::new();
-        }
+        self.completion_event = renewed(self.completion_event.take(), self.use_events);
     }
 
     fn make_plane(

@@ -23,6 +23,14 @@ either side was lost by name.
 | Low | Short forward scrubs (Windows retained-seek path) kept the previous `early` setting; upstream resets it on every seek. | Reset on both seek paths. |
 | Cosmetic | "Nida — Starting…" title lost; 18 double-encoded dashes in `deck/effect.rs` comments. | Restored; comments re-decoded. |
 
+## Regressions
+
+`src/internal/video/gpu_windows/tests.rs` adds GPU-free tests for the copy
+recovery paths: the retained frame shares the decoder's buffer (and
+`Video::clone` does not), retirement ends after a failed re-signal, waits for
+a re-signalled copy, is bounded when a copy never completes, and a failed
+copy regains event-based waiting.
+
 ## Not done here
 
 No build or test ran: the review container could not download the FFmpeg 9
