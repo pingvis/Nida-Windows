@@ -50,6 +50,12 @@ jobs:
         with:
           python-version: '3.x'
       - uses: ilammy/msvc-dev-cmd@v1
+      # The harness reuses the application's build.rs, which links the native
+      # AEC3 library on Windows x64 and stops without it.
+      - name: Set up native AEC3
+        uses: ./.github/actions/windows-build-tools
+        with:
+          github-token: ${{ github.token }}
       - name: Prepare exact DeckLink source harness
         run: python tests/decklink-native/prepare.py "${{ runner.temp }}/nida-decklink-check"
       - name: Check real Windows COM apartments and Unicode names
