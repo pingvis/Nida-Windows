@@ -73,6 +73,12 @@ impl VardaApp {
                 self.log_gpu_memory(&why);
             }
         }
+        // Kept in step every frame: a mixer made anew (a workspace loaded)
+        // starts with nothing held.
+        let short = self.frame_stats.gpu_memory.short_since.is_some();
+        if self.mixer.tiles_held() != short {
+            self.mixer.hold_tiles(short);
+        }
         let Some(memory) = self.frame_stats.system_monitor.gpu_memory() else {
             return;
         };
