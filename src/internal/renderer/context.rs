@@ -347,6 +347,30 @@ pub struct WindowSurface {
 }
 
 impl GpuContext {
+    pub(crate) fn present_control_window(
+        &self,
+        surface: &wgpu::Surface<'_>,
+        frame: wgpu::SurfaceTexture,
+    ) -> bool {
+        #[cfg(target_os = "windows")]
+        {
+            static SPLIT_PRESENT: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+            if *SPLIT_PRESENT.get_or_init(|| {
+                std::env::var_os("NIDA_TEST_DX12_PRESENT_OUTSIDE_SUBMIT_LOCK").is_some()
+            }) {
+                // SAFETY: the control-window runner owns acquisition, presentation
+                // and reconfiguration on its event-loop thread. `frame` is from
+                // this surface and its commands have already been submitted.
+                if let Some(hal) = unsafe { surface.as_hal::<wgpu::hal::api::Dx12>() } {
+                    return unsafe { hal.present_after_prepare(|| self.queue.present(frame)) };
+                }
+            }
+        }
+        let _ = surface;
+        self.queue.present(frame);
+        true
+    }
+
     /// Create a GPU context + window surface from a window.
     ///
     /// The adapter is selected for compatibility with the window's surface.

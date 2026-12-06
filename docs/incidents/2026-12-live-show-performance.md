@@ -4,6 +4,12 @@ Written December 6, 2026. Scope: the Windows work and observations in this chat
 on December 3–5. Later changes on main require their own review; this report is
 not a claim about their installed or qualified state.
 
+The December 6 follow-up reproduced the reported "add a video" slowdown on the
+installed 0.9.9. A blocked DX12 control-window present delayed the mixer on the
+same device. WhisperMode reproduced the wait on the test laptop, and the windowed
+video-add test now detects it. The follow-up covers a single clip after the event.
+[DX12 investigation and evidence](../windows-dx12-preview-submit-stall.md)
+
 ## Impact and ownership
 
 The operator reported that Nida's lag made it unusable for the paid live job and

@@ -2751,8 +2751,13 @@ impl UIRunner {
         parts.push(("ui draw", t_draw.elapsed()));
         let t_part = std::time::Instant::now();
         crate::video::pacing_trace::emit("ui_present_begin", f64::from(self.ui_frames), 0.0);
-        context.queue.present(output);
+        let presented = context.present_control_window(&win_surface.surface, output);
         crate::video::pacing_trace::emit("ui_present_end", f64::from(self.ui_frames), 0.0);
+        parts.push(("ui present", t_part.elapsed()));
+        if !presented {
+            TRACE.note(CONTROL, u64::from(self.ui_frames), Step::NoFrame);
+            return parts;
+        }
         // The wait this frame was drawn for, for when macOS reports it shown.
         if self.ui_presented_allowances.len() >= PRESENTED_KEPT {
             self.ui_presented_allowances.pop_front();
@@ -2761,7 +2766,6 @@ impl UIRunner {
             .push_back(self.ui_frame_allowance.as_secs_f64());
         TRACE.note(CONTROL, u64::from(self.ui_frames), Step::Presented);
         self.ui_queue.presented();
-        parts.push(("ui present", t_part.elapsed()));
         parts
     }
 }

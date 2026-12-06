@@ -40,6 +40,13 @@ Taken unchanged from crates.io (wgpu-hal 30.0.0), with these changes in
   gfx-rs/wgpu#10286: when Nida moves to that wgpu, look at what it does to
   the output windows before taking it.)
 
+The Windows control-window experiment also adds `Surface::present_after_prepare`
+in `src/dx12/mod.rs`. It keeps wgpu's validation and back-buffer transition,
+then calls DXGI on the same window thread after wgpu releases the submission
+lock. It is exercised only when `NIDA_TEST_DX12_PRESENT_OUTSIDE_SUBMIT_LOCK`
+is set. Preserve the surface's single-owner contract and deferred-error path
+when modifying this experiment.
+
 Used through `[patch.crates-io]` in Nida's Cargo.toml. To update wgpu, copy
 the new wgpu-hal release here and carry the changes across (search for
 `Nida`).

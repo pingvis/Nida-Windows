@@ -613,8 +613,27 @@ struct SwapChain {
     waitable: Option<Foundation::HANDLE>,
     acquired_count: usize,
     present_mode: wgt::PresentMode,
+    present_state: PresentState,
+    deferred_present_error: Option<crate::SurfaceError>,
     format: wgt::TextureFormat,
     size: wgt::Extent3d,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PresentState {
+    Direct,
+    Deferring,
+    Pending,
+}
+
+struct DeferredPresent<'a>(&'a Surface);
+
+impl Drop for DeferredPresent<'_> {
+    fn drop(&mut self) {
+        if let Some(sc) = self.0.swap_chain.write().as_mut() {
+            sc.present_state = PresentState::Direct;
+        }
+    }
 }
 
 enum SurfaceTarget {
@@ -655,6 +674,47 @@ impl Surface {
     /// Handle is only valid while the swap chain is alive.
     pub unsafe fn waitable_handle(&self) -> Option<Foundation::HANDLE> {
         self.swap_chain.read().as_ref()?.waitable
+    }
+
+    /// Let the caller's normal queue present validate and release the frame,
+    /// then issue the DXGI present after it has released its submission lock.
+    /// A failed native present is reported through the next texture acquire.
+    ///
+    /// # Safety
+    /// The caller must exclusively own acquisition, presentation and
+    /// reconfiguration of this surface for the entire call. `prepare` must
+    /// present its one acquired surface texture through the ordinary queue API.
+    /// The configured surface must stay alive and must not be reconfigured
+    /// until this call returns. Other surfaces may use the device normally.
+    pub unsafe fn present_after_prepare(&self, prepare: impl FnOnce()) -> bool {
+        {
+            let mut swap_chain = self.swap_chain.write();
+            let sc = swap_chain
+                .as_mut()
+                .expect("an acquired surface is configured");
+            debug_assert!(sc.present_state == PresentState::Direct);
+            sc.present_state = PresentState::Deferring;
+        }
+        let _reset = DeferredPresent(self);
+        prepare();
+        let mut swap_chain = self.swap_chain.write();
+        let sc = swap_chain
+            .as_mut()
+            .expect("the surface is still configured");
+        if sc.present_state != PresentState::Pending {
+            return false;
+        }
+        // The DXGI swap chain is on a dedicated presentation queue. The
+        // D3D12 runtime orders the back buffer's submitted rendering before
+        // presenting it, just as on the ordinary DX12 path.
+        match unsafe { sc.present() } {
+            Ok(()) => true,
+            Err(error) => {
+                log::warn!("Deferred DX12 present failed: {error}");
+                sc.deferred_present_error = Some(error);
+                false
+            }
+        }
     }
 }
 
@@ -1414,6 +1474,22 @@ pub struct AccelerationStructure {
 impl crate::DynAccelerationStructure for AccelerationStructure {}
 
 impl SwapChain {
+    unsafe fn present(&self) -> Result<(), crate::SurfaceError> {
+        let (interval, flags) = match self.present_mode {
+            // We only allow immediate if ALLOW_TEARING is valid.
+            wgt::PresentMode::Immediate => (0, Dxgi::DXGI_PRESENT_ALLOW_TEARING),
+            wgt::PresentMode::Mailbox => (0, Dxgi::DXGI_PRESENT::default()),
+            wgt::PresentMode::Fifo => (1, Dxgi::DXGI_PRESENT::default()),
+            mode => unreachable!("Cannot make surface with present mode {mode:?}"),
+        };
+
+        profiling::scope!("IDXGISwapchain3::Present");
+        unsafe { self.raw.Present(interval, flags) }
+            .ok()
+            .into_device_result("Present")?;
+        Ok(())
+    }
+
     unsafe fn release_resources(mut self) -> Dxgi::IDXGISwapChain3 {
         if let Some(mut waitable) = self.waitable.take() {
             unsafe { Foundation::HANDLE::free(&mut waitable) };
@@ -1700,6 +1776,8 @@ impl crate::Surface for Surface {
             waitable,
             acquired_count: 0,
             present_mode: config.present_mode,
+            present_state: PresentState::Direct,
+            deferred_present_error: None,
             format: config.format,
             size: config.extent,
         });
@@ -1730,6 +1808,12 @@ impl crate::Surface for Surface {
     ) -> Result<crate::AcquiredSurfaceTexture<Api>, crate::SurfaceError> {
         let mut swapchain = self.swap_chain.write();
         let sc = swapchain.as_mut().unwrap();
+        if let Some(error) = sc.deferred_present_error.take() {
+            return Err(error);
+        }
+        if sc.present_state != PresentState::Direct {
+            return Err(crate::SurfaceError::Timeout);
+        }
 
         match self.options.latency_waitable_object {
             wgt::Dx12UseFrameLatencyWaitableObject::None
@@ -1828,21 +1912,11 @@ impl crate::Queue for Queue {
         let mut swapchain = surface.swap_chain.write();
         let sc = swapchain.as_mut().unwrap();
         sc.acquired_count -= 1;
-
-        let (interval, flags) = match sc.present_mode {
-            // We only allow immediate if ALLOW_TEARING is valid.
-            wgt::PresentMode::Immediate => (0, Dxgi::DXGI_PRESENT_ALLOW_TEARING),
-            wgt::PresentMode::Mailbox => (0, Dxgi::DXGI_PRESENT::default()),
-            wgt::PresentMode::Fifo => (1, Dxgi::DXGI_PRESENT::default()),
-            m => unreachable!("Cannot make surface with present mode {m:?}"),
-        };
-
-        profiling::scope!("IDXGISwapchain3::Present");
-        unsafe { sc.raw.Present(interval, flags) }
-            .ok()
-            .into_device_result("Present")?;
-
-        Ok(())
+        if sc.present_state == PresentState::Deferring {
+            sc.present_state = PresentState::Pending;
+            return Ok(());
+        }
+        unsafe { sc.present() }
     }
 
     unsafe fn get_timestamp_period(&self) -> f32 {

@@ -1,5 +1,8 @@
 # Preview delivery fix and release qualification
 
+The installed release later reproduced a separate Windows presentation stall with
+the original background clip. See the [DX12 trace, WhisperMode comparison and video-add regression](windows-dx12-preview-submit-stall.md).
+
 ## Fault and scope
 
 The December 3 installed camera-rediscovery build can render/decode near 60 fps
@@ -118,3 +121,26 @@ the held-baton GPU regression exercises that fault deterministically. Three
 the longer soak remain pending as described above. Three earlier measurements
 with an invalid scratch-stage schema were rejected and rerun, not accepted as
 evidence. The harness now rejects missing-video and quarantined-show fixtures.
+
+## Extended tests resumed December 5
+
+The broader decoder suite completed with **236 passed, zero failed, 12 opt-in
+measurements ignored**. Explicit follow-up checks passed for interlaced fallback,
+native H.264/HEVC recording with audio, and recording-worker stop/restart with
+unique files. A 135-second GPU playlist run delivered 8,015 GPU pictures across
+two items, eight seeks and one reload; peak RSS was 343,961,600 bytes. The earlier
+December 3 soak had no completion record and is not counted as passed. The
+resumed soak logs progress once per minute and completed normally.
+
+Explicit debug-harness playback delivered 1,800 distinct pictures in 1,800 ticks
+at 1080p60. At 4K60 it delivered 1,375 pictures, with 425 missing-frame ticks and
+425 measured decoder drops. The benchmark's process exit alone does not enforce
+full-rate delivery, so that result is recorded as a shortfall despite its test
+pass label. An optimized-candidate follow-up with a 4K clip and 3840x2160 render
+resolution held approximately 60 fps over 30 seconds, with zero measured decoder
+drops, zero Main-monitor skips/repeats, GPU residency and no video transfers
+through CPU memory. The debug shortfall is not established as a release defect.
+
+Details: [extended-tests-20261205.json](qualification/preview-delivery-20261203/extended-tests-20261205.json).
+Physical scanout, simultaneous streaming/show load, the longer soak, and the
+optimized multi-clip/speed/refresh matrix still remain open.
