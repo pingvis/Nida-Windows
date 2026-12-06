@@ -2,6 +2,11 @@ name: Code checks
 
 on:
   workflow_dispatch:
+  # Weekly run on main. Pull-request caches are scoped to their own branch;
+  # only caches saved on main are shared, so this gives every new PR a warm
+  # dependency cache instead of a cold ~14 minute build.
+  schedule:
+    - cron: '17 3 * * 1'
   pull_request:
     branches: [main]
     paths:
@@ -26,6 +31,8 @@ on:
       - 'scripts/ci/setup-windows-build.ps1'
       - 'scripts/ci/setup-windows-aec.ps1'
       - 'scripts/ci/build-windows-aec.py'
+      - 'scripts/ci/prune-rust-toolchains.ps1'
+      - '.github/actions/windows-build-tools/**'
 
 permissions:
   contents: read
@@ -66,18 +73,27 @@ jobs:
           toolchain: 1.99.1
           components: clippy
 
+      - name: Keep dependency cache tied to the pinned Rust compiler
+        shell: pwsh
+        run: ./scripts/ci/prune-rust-toolchains.ps1
+
       - uses: ilammy/msvc-dev-cmd@v1
       - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
-      - name: Set up FFmpeg 9 and libclang 20
-        shell: pwsh
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-        run: ./scripts/ci/setup-windows-build.ps1 -ToolsDirectory (Join-Path $env:RUNNER_TEMP 'nida-build-tools')
+      - name: Set up FFmpeg 9, libclang 20 and AEC3
+        uses: ./.github/actions/windows-build-tools
+        with:
+          github-token: ${{ github.token }}
 
+      # Save even when tests or clippy fail: the dependency build is the slow
+      # part and is just as valid. Without this a failing PR never saves and
+      # every push rebuilt all dependencies from scratch.
       - name: Cache cargo build
         uses: Swatinem/rust-cache@v2
+        with:
+          key: windows-code-checks
+          cache-on-failure: true
 
       # Match the features shipped in the Windows portable and installer.
       - name: Test native echo cancellation and audio mixing

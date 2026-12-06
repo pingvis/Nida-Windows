@@ -107,15 +107,17 @@ jobs:
       - name: Test Windows PowerShell command handling
         shell: powershell
         run: ./scripts/ci/test-windows-powerpoint.ps1
+      - name: Keep dependency cache tied to the pinned Rust compiler
+        shell: pwsh
+        run: ./scripts/ci/prune-rust-toolchains.ps1
       - uses: ilammy/msvc-dev-cmd@v1
       - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
-      - name: Set up FFmpeg and libclang
-        shell: pwsh
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-        run: ./scripts/ci/setup-windows-build.ps1 -ToolsDirectory (Join-Path $env:RUNNER_TEMP 'nida-build-tools')
+      - name: Set up FFmpeg, libclang and AEC3
+        uses: ./.github/actions/windows-build-tools
+        with:
+          github-token: ${{ github.token }}
       - uses: Swatinem/rust-cache@v2
         with:
           key: windows-powerpoint

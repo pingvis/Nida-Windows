@@ -27,6 +27,8 @@ on:
       - 'vendor/webrtc-aec3/**'
       - 'build.rs'
       - 'scripts/ci/*windows-aec*'
+      - '.github/actions/windows-build-tools/**'
+      - 'scripts/ci/prune-rust-toolchains.ps1'
       - 'Cargo.toml'
       - 'Cargo.lock'
       - '.github/workflows/windows-release.yml'
@@ -42,6 +44,8 @@ on:
       - 'scripts/ci/extract-windows-cef.py'
       - 'scripts/ci/test-windows-cef-extraction.py'
       - '.github/actions/windows-cef/**'
+      - '.github/actions/windows-build-tools/**'
+      - 'scripts/ci/prune-rust-toolchains.ps1'
       - 'assets/nida.ico'
       - 'vendor/webrtc-aec3/**'
       - 'build.rs'
@@ -85,26 +89,7 @@ jobs:
         run: rustfmt --edition 2021 --check --config skip_children=true src/internal/renderer/context.rs
       - name: Keep dependency cache tied to the pinned Rust compiler
         shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          # rust-cache hashes every installed toolchain. Extra Rust versions
-          # in the hosted runner image must not invalidate our dependency cache.
-          $active = ((& rustup show active-toolchain) -split '\s+')[0]
-          if ($LASTEXITCODE -ne 0 -or $active -notlike '1.99.1-*-pc-windows-msvc') {
-            throw "Expected pinned Rust 1.99.1, got: $active"
-          }
-          $installed = @(& rustup toolchain list --quiet)
-          if ($LASTEXITCODE -ne 0 -or $active -notin $installed) {
-            throw 'Could not confirm the active toolchain is installed.'
-          }
-          foreach ($toolchain in $installed) {
-            if ($toolchain -ne $active) {
-              Write-Host "Removing unused hosted-runner toolchain from cache identity: $toolchain"
-              & rustup toolchain uninstall $toolchain
-              if ($LASTEXITCODE -ne 0) { throw "Could not remove unused toolchain: $toolchain" }
-            }
-          }
-          Write-Host "Rust dependency cache compiler: $active"
+        run: ./scripts/ci/prune-rust-toolchains.ps1
       - uses: ilammy/msvc-dev-cmd@v1
       - uses: actions/setup-python@v6
         with:
@@ -123,11 +108,10 @@ jobs:
       - name: Test CEF cache validation
         shell: pwsh
         run: ./scripts/ci/test-windows-cef-cache.ps1
-      - name: Set up FFmpeg 9 and libclang 20
-        shell: pwsh
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-        run: ./scripts/ci/setup-windows-build.ps1 -ToolsDirectory (Join-Path $env:RUNNER_TEMP 'nida-build-tools')
+      - name: Set up FFmpeg 9, libclang 20 and AEC3
+        uses: ./.github/actions/windows-build-tools
+        with:
+          github-token: ${{ github.token }}
       - name: Set up pinned portable Inno Setup compiler
         shell: pwsh
         run: ./scripts/ci/setup-inno.ps1 -ToolsDirectory (Join-Path $env:RUNNER_TEMP 'nida-inno')
