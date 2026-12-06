@@ -171,3 +171,11 @@ Regression added: `a_sound_device_is_named_by_its_friendly_name_on_windows`.
 Not verified on hardware: a show with two identical USB interfaces; output routing
 by name on the operator's rig after the rename (shows saved by builds using cpal 0.17
 hold the bare names and need their device re-picked once).
+
+Results after these fixes (merged with `main` at `fe99f72`, PR 15): lib tests (serial)
+5018 passed / 0 failed / 31 ignored, UI integration 90 passed, clippy `--all-targets -D warnings`
+clean, fmt clean. The full lib run predates the saved-name fallback (`saved_device_at`); the
+audio, timecode and MIDI tests (757) were run again after it and pass. The DeckLink sync probe
+matches a box to its sound device by exact name, which a Windows endpoint name
+("Line In (…)") does not meet with either naming; this is unchanged and untested on hardware.
+Classification stays **experimental**.
