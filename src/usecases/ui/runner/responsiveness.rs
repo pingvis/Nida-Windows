@@ -11,6 +11,19 @@ pub(super) const MAX_PENDING_FRAMES: usize = 32;
 // Even a 2 ms timed wait can round up to a Windows scheduler tick. A retained
 // snapshot makes waiting unnecessary: take the engine only when it is free.
 const UI_ENGINE_PATIENCE: Duration = Duration::ZERO;
+/// How long the control window waits for the engine once the operator has
+/// done something only the engine can apply (a CUT, a fader, a source staged),
+/// or once the pending queue is full.
+///
+/// Taking the engine only when it happened to be free starved a busy engine's
+/// edits: the engine thread lets a *waiting* thread have the engine between
+/// its frames (`put_and_yield`), and a borrow that never waits is never
+/// waiting, so the engine, behind on its frames, took itself back at once.
+/// In the soak test of 6 December 2026 a switcher CUT then landed seconds
+/// late or seemingly not at all, and once 32 frames were pending the control
+/// window stopped drawing. Waiting is what lets the engine yield; it does so
+/// as its current frame ends, so this is at most about one engine frame.
+pub(super) const UI_EDIT_PATIENCE: Duration = Duration::from_millis(50);
 
 /// Keep interaction at roughly 60 Hz even when a 25/30 fps show, or a busy
 /// engine, supplies fewer wakeups. With no interaction, retain idle pacing.
@@ -25,7 +38,20 @@ impl UIRunner {
         what: &'static str,
         f: impl FnOnce(&mut Self) -> R,
     ) -> Option<R> {
-        self.with_engine_for(what, UI_ENGINE_PATIENCE, f)
+        self.with_engine_for(what, self.ui_engine_patience(), f)
+    }
+
+    /// No wait while the operator only looks or navigates; a bounded one
+    /// while an edit waits to be applied, or the queue is full (see
+    /// [`UI_EDIT_PATIENCE`]).
+    pub(super) fn ui_engine_patience(&self) -> Duration {
+        if self.stashed_actions.len() >= MAX_PENDING_FRAMES
+            || self.stashed_actions.iter().any(edits_the_show)
+        {
+            UI_EDIT_PATIENCE
+        } else {
+            UI_ENGINE_PATIENCE
+        }
     }
 
     pub(super) fn drain_ui_actions(&mut self) {
@@ -51,6 +77,17 @@ impl UIRunner {
         }
         self.stashed_actions.push_back(actions);
     }
+}
+
+/// Whether a frame's actions hold something only the engine can apply.
+/// Selection and panel layout are the control window's own and are already
+/// shown (see [`update_layout`]); these are not, until the engine has them.
+fn edits_the_show(actions: &UIActions) -> bool {
+    !actions.commands.is_empty()
+        || actions.has_undoable_action()
+        || actions.session.undo_requested
+        || actions.session.redo_requested
+        || actions.session.save_requested
 }
 
 /// The engine snapshot can be old while the panel arrangement and selection
@@ -222,6 +259,100 @@ mod tests {
             waited < Duration::from_millis(50),
             "UI admission waited {waited:?}"
         );
+    }
+
+    /// The operator's edit reaches an engine that is behind on its frames.
+    ///
+    /// Soak test, 6 December 2026: with the engine busy, a switcher CUT was
+    /// laid out and clicked, then sat behind up to 32 pending frames for
+    /// 0.5–3 s (reproduced on a software-rendered desktop), because the
+    /// control window only took the engine when it happened to be free, and
+    /// an engine taking frame after frame is free only between them, for
+    /// microseconds. Here a thread holds the engine 30 ms at a time and takes
+    /// it back at once, as the engine thread does when it is late. Each pass
+    /// is one control-window frame's attempt to apply what was done.
+    #[test]
+    fn an_edit_reaches_a_busy_engine_within_a_few_frames() {
+        use super::super::engine_thread::{EngineThread, YIELD_PATIENCE};
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::sync::Arc;
+        let gpu = crate::renderer::GpuContext::new_headless().expect("GPU required");
+        let config = crate::testing::headless_config();
+        let app = Box::new(crate::app::VardaApp::new(gpu.clone(), &config).unwrap());
+        let mut runner = UIRunner::new(config);
+        runner.egui_renderer = Some(egui_wgpu::Renderer::new(
+            &gpu.device,
+            wgpu::TextureFormat::Rgba8Unorm,
+            egui_wgpu::RendererOptions::default(),
+        ));
+        runner.frame_order =
+            crate::usecases::ui::state::ChannelOrder::of(app.mixer_ref().channels());
+        runner.engine = Some(EngineThread::start(app, gpu, || {}));
+        let baton = runner.engine.as_ref().unwrap().shared_baton();
+        let stop = Arc::new(AtomicBool::new(false));
+        let frames_held = Arc::new(std::sync::atomic::AtomicU32::new(0));
+        let busy = {
+            let (baton, stop, held) = (
+                Arc::clone(&baton),
+                Arc::clone(&stop),
+                Arc::clone(&frames_held),
+            );
+            std::thread::spawn(move || {
+                while !stop.load(Ordering::Relaxed) {
+                    let Some(app) = baton.take() else { break };
+                    held.fetch_add(1, Ordering::Relaxed);
+                    std::thread::sleep(Duration::from_millis(30));
+                    baton.put_and_yield(app, YIELD_PATIENCE);
+                }
+            })
+        };
+        // Busy from here on: the thread has had the engine at least once.
+        while frames_held.load(Ordering::Relaxed) < 2 {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+
+        // Only looking: no edit queued, so no wait for the busy engine.
+        assert_eq!(runner.ui_engine_patience(), Duration::ZERO);
+
+        // Five edits, one after another, as an operator's clicks. Trying the
+        // engine only when it was free, most were still waiting after 15
+        // frames (49–75 frames for the five, here); waiting while one is
+        // queued takes about one frame each.
+        let data = UIData::test_fixture();
+        let mut frames = Vec::new();
+        for value in [0.1, 0.3, 0.5, 0.7, 0.9] {
+            let mut actions = UIActions::new();
+            actions
+                .commands
+                .push(crate::engine::EngineCommand::SetCrossfader(value));
+            runner.queue_ui_actions(actions, &data);
+            assert_eq!(runner.ui_engine_patience(), UI_EDIT_PATIENCE);
+            let mut tries = 0;
+            while !runner.stashed_actions.is_empty() && tries < 15 {
+                tries += 1;
+                runner.with_ui_engine("applying what was done", UIRunner::drain_ui_actions);
+                std::thread::sleep(Duration::from_millis(16));
+            }
+            frames.push(runner.stashed_actions.is_empty().then_some(tries));
+            runner.stashed_actions.clear();
+        }
+        stop.store(true, Ordering::Relaxed);
+        busy.join().unwrap();
+        let mut engine = runner.engine.take().unwrap();
+        let app = loop {
+            engine = match engine.try_stop() {
+                Ok(app) => break app.expect("the engine back"),
+                Err(engine) => engine,
+            };
+            std::thread::sleep(Duration::from_millis(1));
+        };
+        let crossfader = app.mixer_ref().crossfader();
+        let total: u32 = frames.iter().map(|n| n.unwrap_or(15)).sum();
+        assert!(
+            frames.iter().all(Option::is_some) && total <= 12,
+            "frames each edit waited for the engine: {frames:?}"
+        );
+        assert!((crossfader - 0.9).abs() < 1e-6, "applied: {crossfader}");
     }
 
     /// The nonblocking view-model borrow can fail while rendered pictures are
