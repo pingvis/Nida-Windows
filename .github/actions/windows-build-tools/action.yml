@@ -4,7 +4,12 @@ description: FFmpeg 9 SDK, libclang 20 and the native AEC3 library, with the AEC
 inputs:
   github-token:
     description: Token for the FFmpeg release lookup.
-    required: true
+    required: false
+    default: ''
+  ffmpeg:
+    description: Also set up FFmpeg and libclang. 'false' builds or restores only AEC3.
+    required: false
+    default: 'true'
 runs:
   using: composite
   steps:
@@ -31,10 +36,15 @@ runs:
           ${{ runner.temp }}/nida-build-tools/aec/nida_aec.lib
           ${{ runner.temp }}/nida-build-tools/aec/nida-aec-build.json
     - name: Set up FFmpeg 9, libclang 20 and AEC3
+      if: inputs.ffmpeg == 'true'
       shell: pwsh
       env:
         GITHUB_TOKEN: ${{ inputs.github-token }}
       run: ./scripts/ci/setup-windows-build.ps1 -ToolsDirectory (Join-Path $env:RUNNER_TEMP 'nida-build-tools')
+    - name: Set up AEC3 only
+      if: inputs.ffmpeg != 'true'
+      shell: pwsh
+      run: ./scripts/ci/setup-windows-aec.ps1 -ToolsDirectory (Join-Path $env:RUNNER_TEMP 'nida-build-tools/aec')
     - name: Save AEC3 library cache
       if: steps.aec-cache.outputs.cache-hit != 'true'
       uses: actions/cache/save@v5
