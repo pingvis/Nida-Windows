@@ -1823,7 +1823,10 @@ mod tests {
             );
         }
         assert_eq!(corner_places(&screens, 0, size, 99.0).len(), 4);
-        assert!(corner_places(&screens, 0, (4000.0, 4000.0), 1081.0).is_empty());
+        assert_eq!(
+            corner_places(&screens, 0, (4000.0, 4000.0), 1081.0),
+            [] as [(f64, f64); 0]
+        );
     }
 
     /// Three screens side by side, the menu bar's the right-most (the desk
@@ -1887,7 +1890,7 @@ mod tests {
             (1000.0, -3000.0, 3000.0, 7000.0),
         ];
         let small = (500.0, 500.0);
-        assert!(corner_places(&hemmed, 0, small, 2.0).is_empty());
+        assert_eq!(corner_places(&hemmed, 0, small, 2.0), [] as [(f64, f64); 0]);
         let (screen, at) = window_place(&hemmed, &[small; 3], 2.0, None).expect("another screen's");
         assert_eq!(screen, 1);
         assert_eq!(on_screen((at.0, at.1, 500.0, 500.0), hemmed[0]), (0.0, 0.0));

@@ -509,7 +509,7 @@ mod tests {
             of_stills(&app),
             ["📷 Not saved: Main's picture: the frame it was to be of could not be drawn"]
         );
-        assert!(jpegs_in(dir.path()).is_empty());
+        assert_eq!(jpegs_in(dir.path()), [] as [std::string::String; 0]);
         ok(&mut app, still(None));
         ok(&mut app, still(None));
     }
@@ -540,7 +540,7 @@ mod tests {
             said,
             ["📷 Not saved: Preview's picture: its channel was taken away before its picture was drawn"]
         );
-        assert!(jpegs_in(dir.path()).is_empty());
+        assert_eq!(jpegs_in(dir.path()), [] as [std::string::String; 0]);
         // Its place is free again: as many as ever can be asked for.
         ok(&mut app, still(None));
         ok(&mut app, still(None));

@@ -963,7 +963,7 @@ mod tests {
 
         let (offered, sent, _) = menu(show(true), "Whole picture");
         assert!(!offered, "the whole picture already");
-        assert!(sent.is_empty());
+        assert_eq!(sent, [] as [serde_json::Value; 0]);
     }
 
     /// A connected Blackmagic device is one more screen in a bus's Screen:

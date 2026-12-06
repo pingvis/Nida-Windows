@@ -1337,7 +1337,10 @@ mod tests {
             by_source(scene.into_iter()),
             vec![vec![0, 2, 5], vec![1, 4], vec![3]]
         );
-        assert!(by_source(std::iter::empty()).is_empty());
+        assert_eq!(
+            by_source(std::iter::empty()),
+            [] as [std::vec::Vec<usize>; 0]
+        );
         // The same name over NDI and as a stream's address are two sources.
         assert_eq!(
             by_source(["ndi:a", "stream:a"].into_iter()),

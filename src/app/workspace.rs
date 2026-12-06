@@ -2401,7 +2401,7 @@ mod tests {
 
         assert!(app.bring_back_show(&as_opened, &layout).is_ok());
         assert!(!app.record_armed(), "the pass is over");
-        assert!(app.recording_params().is_empty());
+        assert_eq!(app.recording_params(), [] as [std::string::String; 0]);
         assert_eq!(curves(&app), 0, "the show as it was opened has no curve");
         assert_eq!(app.transport.position(), 0.0);
         assert!(!app.transport.has_run() && !app.transport.running());
@@ -3884,7 +3884,7 @@ mod tests {
         app.close_outputs_not_in(&[]);
         app.save_workspace(&UILayoutState::default())
             .expect("saved");
-        assert!(outputs().is_empty());
+        assert_eq!(outputs(), [] as [serde_json::Value; 0]);
     }
 
     /// The same for an output still opening — the show opened, its output

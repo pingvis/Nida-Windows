@@ -2484,7 +2484,7 @@ mod tests {
         let source_view = source.create_view(&wgpu::TextureViewDescriptor::default());
         let target_view = target.create_view(&wgpu::TextureViewDescriptor::default());
         let bind_group = pipeline.create_bind_group(&ctx.device, &source_view);
-        set(&pipeline);
+        set(pipeline);
         let row_bytes = (to * 8).div_ceil(256) * 256;
         let readback = ctx.device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("Greys Readback"),

@@ -3388,7 +3388,10 @@ mod tests {
             CommandResult::Ok
         ));
         assert_eq!(bound(&app, knob(1)).as_deref(), Some("ch/x/opacity"));
-        assert!(app.input.midi_mappings.waiting.is_empty());
+        assert_eq!(
+            app.input.midi_mappings.waiting,
+            [] as [crate::internal::midi::MidiMappingEntry; 0]
+        );
         assert!(app.input.auto_map_engine.handles_key(0, &knob(0)));
         assert_eq!(saved(&app), by_hand);
 

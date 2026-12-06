@@ -2177,10 +2177,10 @@ fn a_picture_not_solid_is_drawn_by_one_sample_where_it_is_not() {
     };
     for scale in [0.25_f32, 0.4, 0.875, 1.5] {
         let filtered = columns_through(&ctx, cut_out, &["transform"], true, |_, p| {
-            p.set_float("scale", scale)
+            p.set_float("scale", scale);
         });
         let one_sample = columns_through(&ctx, cut_out, &["transform"], false, |_, p| {
-            p.set_float("scale", scale)
+            p.set_float("scale", scale);
         });
         for x in shown(scale, 0.0) {
             for channel in 0..4 {

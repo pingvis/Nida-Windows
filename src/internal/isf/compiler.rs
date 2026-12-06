@@ -487,7 +487,7 @@ void main() {}
         drop(under_way);
         let spirv = compile_among(&compiles, CACHE_FRAGMENT, "after", ShaderKind::Fragment)
             .expect("compiled after the end");
-        assert!(!spirv.is_empty());
+        assert_ne!(spirv, [] as [u32; 0]);
         assert!(compiles.end(Duration::ZERO), "its compile is over");
     }
 
@@ -550,7 +550,7 @@ void main() {}
                     let spirv =
                         compile_among(&compiles, CACHE_FRAGMENT, "before", ShaderKind::Fragment)
                             .expect("compiled before the end");
-                    assert!(!spirv.is_empty());
+                    assert_ne!(spirv, [] as [u32; 0]);
                     assert!(compiles.end(Duration::ZERO), "its compile is over");
                     let refused =
                         compile_among(&compiles, CACHE_FRAGMENT, "after", ShaderKind::Fragment)

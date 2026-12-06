@@ -7682,9 +7682,10 @@ mod tests {
         legacy.strips.retain(|s| s.uuid != "live-x");
         legacy.strips.push(of_b);
         engine.load(legacy);
-        assert!(engine
-            .adopt_layer_strips(&[("live-x".to_string(), layers(&["b"]), false)])
-            .is_empty());
+        assert_eq!(
+            engine.adopt_layer_strips(&[("live-x".to_string(), layers(&["b"]), false)]),
+            [] as [std::string::String; 0]
+        );
         engine.sync_live(vec![live("live-x", &["b"])]);
         assert!(
             !strip_of(&engine, "live-x").unwrap().muted,
@@ -8316,7 +8317,7 @@ mod tests {
         engine.config.live_by_source = false;
         let told =
             engine.adopt_layer_strips(&[("live-x".to_string(), vec!["a".to_string()], false)]);
-        assert!(told.is_empty());
+        assert_eq!(told, [] as [std::string::String; 0]);
         let its: Vec<&AudioStripConfig> = engine
             .config()
             .strips
@@ -9418,7 +9419,7 @@ mod tests {
 
         let mut engine = running_on_a();
         let told = engine.adopt_layer_strips(&[("live-s".to_string(), layers(&["c", "d"]), true)]);
-        assert!(told.is_empty());
+        assert_eq!(told, [] as [std::string::String; 0]);
         engine.sync_live(vec![stream(&["c", "d"])]);
         let new = strip_of(&engine, "live-s").expect("a new strip");
         assert!(
@@ -9736,9 +9737,10 @@ mod tests {
         legacy.strips.push(of_layer("b", false));
         let mut engine = AudioEngine::new();
         engine.load(legacy);
-        assert!(engine
-            .adopt_layer_strips(&[("live-s".to_string(), layers(&["a", "b"]), true)])
-            .is_empty());
+        assert_eq!(
+            engine.adopt_layer_strips(&[("live-s".to_string(), layers(&["a", "b"]), true)]),
+            [] as [std::string::String; 0]
+        );
         let scene = vec![("live-s".to_string(), layers(&["a", "b"]), true)];
         let saved = engine.config_for_saving(&scene, &[]);
         for layer in ["a", "b"] {
@@ -10959,7 +10961,7 @@ mod tests {
                 );
                 assert!(strip.muted && !strip.auto, "and Off, without Audio Auto");
             } else {
-                assert!(differing.is_empty());
+                assert_eq!(differing, [] as [std::string::String; 0]);
                 assert!(!strip.muted, "On, as the show has its own layer");
             }
             assert_eq!(
@@ -11539,7 +11541,10 @@ mod tests {
             source("live-late", &["d3"], false),
             source("live-x", &["d3"], false),
         ];
-        assert!(engine.adopt_layer_strips(&again).is_empty());
+        assert_eq!(
+            engine.adopt_layer_strips(&again),
+            [] as [std::string::String; 0]
+        );
         assert!(
             strip_of(&engine, "live-late").is_none(),
             "a layer's strip is not taken after"

@@ -403,7 +403,7 @@ mod tests {
             app.output.bus_taps.is_empty(),
             "no layer of a bus: nothing kept"
         );
-        assert!(app.mixer.tapped_buses().is_empty());
+        assert_eq!(app.mixer.tapped_buses(), [] as [std::string::String; 0]);
 
         let layer = id(app.execute_command(EngineCommand::AddTapDeck {
             channel_uuid: channel,

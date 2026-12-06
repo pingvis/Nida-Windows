@@ -3496,7 +3496,7 @@ mod tests {
             (RecordingCodec::HapAlpha, false),
         ] {
             let recording = OutputTarget::Recording {
-                encoder: Default::default(),
+                encoder: crate::engine::value::render::RecordingEncoder::default(),
                 path: "take.mov".into(),
                 codec: codec.clone(),
                 audio_device: None,

@@ -616,13 +616,19 @@ mod tests {
         assert!(gone
             .iter()
             .all(|copy| !copy.to_string_lossy().starts_with("2027")));
-        assert!(outdated(&names[names.len() - KEPT..]).is_empty());
+        assert_eq!(
+            outdated(&names[names.len() - KEPT..]),
+            [] as [&std::path::PathBuf; 0]
+        );
     }
 
     #[test]
     fn the_copies_are_listed_the_newest_first_with_their_outputs() {
         let dir = show("scene", r#"{"outputs": [{"name": "LED"}, {"name": "TV"}]}"#);
-        assert!(list(dir.path()).is_empty());
+        assert_eq!(
+            list(dir.path()),
+            [] as [crate::internal::persistence::backups::ShowCopy; 0]
+        );
         keep(dir.path(), "2026-11-17 23-10-05")
             .unwrap()
             .expect("kept");
@@ -931,7 +937,7 @@ mod tests {
         let part = dir.path().join(DIR).join(".2026-11-18 05-10-00.part");
         std::fs::create_dir_all(&part).unwrap();
         std::fs::write(part.join("scene.json"), "half").unwrap();
-        assert!(kept(dir.path()).is_empty());
+        assert_eq!(kept(dir.path()), [] as [std::string::String; 0]);
         let copy = keep(dir.path(), "2026-11-18 05-10-00")
             .unwrap()
             .expect("kept");

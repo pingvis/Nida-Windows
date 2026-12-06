@@ -1220,10 +1220,10 @@ mod tests {
         assert_eq!(bound, Some("ch/a/opacity"));
         // Cleared by the operator, they are gone, the waiting ones too.
         store.clear_all();
-        assert!(store
-            .to_config(&here, &AutoMapEngine::new())
-            .mappings
-            .is_empty());
+        assert_eq!(
+            store.to_config(&here, &AutoMapEngine::new()).mappings,
+            [] as [crate::internal::midi::MidiMappingEntry; 0]
+        );
     }
 
     /// A rescan numbers the controllers anew: each keeps its own mappings,
@@ -1246,7 +1246,10 @@ mod tests {
             Some("nano")
         );
         assert_eq!(store.mappings.len(), 2);
-        assert!(store.waiting.is_empty());
+        assert_eq!(
+            store.waiting,
+            [] as [crate::internal::midi::MidiMappingEntry; 0]
+        );
 
         // The APC unplugged: its mapping waits, and is saved under its name.
         let third = controllers(&["nanoKONTROL"]);
@@ -1268,7 +1271,10 @@ mod tests {
         // Plugged in again, and found: its mapping is its own again.
         let fourth = controllers(&["APC mini", "nanoKONTROL"]);
         store.rebind(&names(&third), &fourth, |_| false);
-        assert!(store.waiting.is_empty());
+        assert_eq!(
+            store.waiting,
+            [] as [crate::internal::midi::MidiMappingEntry; 0]
+        );
         assert_eq!(bound(&store, MidiKey::CC(0, 0, 7)).as_deref(), Some("apc"));
         assert_eq!(
             bound(&store, MidiKey::Note(1, 2, 60)).as_deref(),
@@ -1366,7 +1372,10 @@ mod tests {
             store.get(&MidiKey::CC(0, 0, 7)).map(String::as_str),
             Some("new")
         );
-        assert!(store.waiting.is_empty());
+        assert_eq!(
+            store.waiting,
+            [] as [crate::internal::midi::MidiMappingEntry; 0]
+        );
     }
 
     /// The mappings are saved in one order, not the map's, which is another

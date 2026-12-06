@@ -3720,7 +3720,10 @@ mod tests {
             20,
             "a frame 20 ms on is on time"
         );
-        assert!(app.build_engine_state().pacing.tiles_resting.is_empty());
+        assert_eq!(
+            app.build_engine_state().pacing.tiles_resting,
+            [] as [usize; 0]
+        );
         // Thirty is: two draws, then one after a second, one after two more.
         assert_eq!(seconds(&mut app, 4, 30.0), 4, "a frame 30 ms on is late");
         assert_eq!(

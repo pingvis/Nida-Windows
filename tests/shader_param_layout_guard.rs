@@ -334,13 +334,25 @@ fn the_keeper_check_tells_a_keeper_in_the_picture_from_one_in_its_branch() {
         ["fragColor = vec4(vec3(keep), 1.0)"]
     );
     let in_its_branch = "void main() {\n    float keep = DATE.x + DATE.y + DATE.z + DATE.w;\n    if (uv.x < -1.0) {\n        fragColor = vec4(keep);\n        return;\n    }\n    float keeper = 0.5;\n    fragColor = vec4(keeper);\n}\n";
-    assert!(keeper_in_the_picture(in_its_branch).is_empty());
+    assert_eq!(
+        keeper_in_the_picture(in_its_branch),
+        [] as [std::string::String; 0]
+    );
     let declared_in_it = "void main() {\n    if (uv.x < -1.0) {\n        float k = DATE.x + DATE.y + DATE.z + DATE.w;\n        fragColor = vec4(k);\n        return;\n    }\n    int k = 0;\n    k++;\n    fragColor = vec4(float(k));\n}\n";
-    assert!(keeper_in_the_picture(declared_in_it).is_empty());
+    assert_eq!(
+        keeper_in_the_picture(declared_in_it),
+        [] as [std::string::String; 0]
+    );
     let a_clock = "void main() {\n    float seconds = DATE.w;\n    fragColor = vec4(fract(seconds / 60.0));\n}\n";
-    assert!(keeper_in_the_picture(a_clock).is_empty());
+    assert_eq!(
+        keeper_in_the_picture(a_clock),
+        [] as [std::string::String; 0]
+    );
     let closely_written = "void main() {\n    float timeSum=DATE.x+DATE.y+DATE.z+DATE.w;\n    if (uv.x<-1.0) { fragColor=vec4(timeSum); return; }\n    fragColor = vec4(0.5);\n}\n";
-    assert!(keeper_in_the_picture(closely_written).is_empty());
+    assert_eq!(
+        keeper_in_the_picture(closely_written),
+        [] as [std::string::String; 0]
+    );
     // A branch that CAN be taken is no keeping place; nor is a question
     // asked of the keeper; and the frame count with the year is a keeper
     // though the rest of the date is not named.

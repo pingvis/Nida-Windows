@@ -3434,7 +3434,7 @@ fn a_frames_window_half_the_size_averages_the_code_values_of_each_pair() {
     for (wide, high) in [(640_u32, 360_u32), (3840, 2160)] {
         for name in ["frame_neon_tube", ART_FRAME] {
             let drawn = columns_framed(&ctx, name, (wide, high), lines, |e| {
-                e.params.set_float("window", 0.5)
+                e.params.set_float("window", 0.5);
             });
             // The window is the layer's middle half; well inside it.
             let from = (wide / 4) as usize;
@@ -3501,7 +3501,7 @@ fn a_frames_window_well_below_the_size_averages_all_the_pixels_each_of_its_own_c
         ("frame_neon_tube", (3840, 2160)),
     ] {
         let drawn = columns_framed(&ctx, name, (wide, high), lines, |e| {
-            e.params.set_float("window", 0.25)
+            e.params.set_float("window", 0.25);
         });
         // The window is the layer's middle quarter; well inside it.
         let inside = drawn

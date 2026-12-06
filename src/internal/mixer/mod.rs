@@ -2286,7 +2286,7 @@ mod tests {
         assert_ne!(key(bus()), key(TapSource::MasterProgram));
 
         let mut mixer = Mixer::new(&gpu, 64, 64).unwrap();
-        assert!(mixer.tapped_buses().is_empty());
+        assert_eq!(mixer.tapped_buses(), [] as [std::string::String; 0]);
         let other = mixer.add_channel(&gpu, 64, 64).unwrap();
         mixer.channel_mut(1).unwrap().add_deck(of(bus()));
         mixer.channel_mut(other).unwrap().add_deck(of(bus()));
@@ -2762,7 +2762,7 @@ mod tests {
             3,
             "one late start is laid to it, not two"
         );
-        assert!(mixer.tiles_resting().is_empty());
+        assert_eq!(mixer.tiles_resting(), [] as [usize; 0]);
     }
 
     /// Two inputs whose tiles share a turn — the second and the eighth, at
@@ -2877,7 +2877,7 @@ mod tests {
             120 / every,
             "one late frame: nothing"
         );
-        assert!(mixer.tiles_resting().is_empty());
+        assert_eq!(mixer.tiles_resting(), [] as [usize; 0]);
         // Heavy for seven seconds — left a second, two, four — then light.
         let heavy = drawn_in(&mut mixer, 7 * 60, true);
         assert!(

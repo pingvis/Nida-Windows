@@ -1936,8 +1936,8 @@ mod tests {
             source: TapSourceConfig::Bus { uuid: uuid.into() },
             scaling_mode: crate::deck::ScalingMode::default(),
         };
-        assert!(!of(" ").validate("d").is_empty());
-        assert!(of("576ef670").validate("d").is_empty());
+        assert_ne!(of(" ").validate("d"), [] as [std::string::String; 0]);
+        assert_eq!(of("576ef670").validate("d"), [] as [std::string::String; 0]);
     }
 
     // ── Round-trip serialization ─────────────────────────────────────
