@@ -351,6 +351,10 @@ impl VardaApp {
         if scanned {
             self.warn_camera_access(self.camera_manager.access_denied());
         }
+        // A scan stuck in the camera driver: told once, not left to the log.
+        if let Some(warning) = self.camera_manager.take_discovery_warning() {
+            self.notify_error(warning);
+        }
         // A Blackmagic box plugged in or out, or told of by its discovery
         // after the first look: the cameras looked for again.
         if self.camera_manager.blackmagic_changed() {

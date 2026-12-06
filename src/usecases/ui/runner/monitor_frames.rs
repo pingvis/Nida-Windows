@@ -10,15 +10,18 @@
 //! So the engine copies each frame's monitored pictures, small, into a few
 //! pictures in turn, numbered ([`Frames`]); the window steps through them
 //! one a frame, a frame behind ([`step`]), whichever way the refreshes fall.
-//! It copies the chosen frame into its own picture under the shared monitor
-//! lock ([`Picker`]), without borrowing the engine. Holding the engine made
-//! video freeze whenever the UI's nonblocking engine borrow failed.
+//! It copies the chosen frame into its own picture ([`Picker`]), without
+//! borrowing the engine. Holding the engine made video freeze whenever the
+//! UI's nonblocking engine borrow failed.
 //!
 //! The producer can have one capture prepared but not published while the
-//! picker holds the lock. `available` leaves the pending producer slot clear.
-//! Preparing another capture requires that same lock, so the picker submits
-//! its copy before a later capture can reuse its slot. Queue submission order
-//! then keeps that copy ahead of later reuse, while the UI draws its own copy.
+//! picker looks. `available` leaves the pending producer slot clear. The
+//! picker chooses its frame under the shared monitor lock and marks that slot
+//! `reading`, then submits its copy with the lock released: a queue submit on
+//! the window's thread can wait behind a slow present, and the engine must
+//! not wait with it. The engine skips a capture into a slot being read, and
+//! the mark is cleared only after the copy is submitted, so queue order keeps
+//! the copy ahead of any later write to that slot.
 
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -53,6 +56,9 @@ pub(super) struct Frames {
     pub source: Option<String>,
     /// The first frame of `source` (frames before it showed something else).
     pub first_of_source: u64,
+    /// The slot the window is copying from, outside the lock: the engine
+    /// leaves it alone until the copy is submitted (see [`Picker::plan`]).
+    pub reading: Option<usize>,
 }
 
 /// Between the engine and the window.
@@ -142,6 +148,7 @@ pub(super) fn capture<'a>(
                     newest: None,
                     source: want.channel.clone(),
                     first_of_source: 0,
+                    reading: None,
                 });
             }
             let Some(frames) = shared.frames[at].as_mut() else {
@@ -149,7 +156,13 @@ pub(super) fn capture<'a>(
             };
             let seq = frames.newest.map_or(0, |n| n + 1);
             #[allow(clippy::cast_possible_truncation)]
-            let (target, target_view) = &frames.targets[(seq % SLOTS) as usize];
+            let slot = (seq % SLOTS) as usize;
+            // The window is copying out of this slot right now: this monitor
+            // misses one frame rather than the show waiting for the window.
+            if frames.reading == Some(slot) {
+                continue;
+            }
+            let (target, target_view) = &frames.targets[slot];
             pairs.push((view.clone(), target.clone(), target_view.clone()));
             written.push((at, seq, want.channel));
         }
@@ -192,9 +205,11 @@ impl Picker {
         }
     }
 
-    /// Monitor `at`'s next frame of `frames`, copied into its own picture —
-    /// submitted while the shared monitor lock is held, ahead of later ring
-    /// reuse — and that picture's texture. No engine borrow is needed.
+    /// Monitor `at`'s next frame of `frames`, copied into its own picture,
+    /// and that picture's texture. No engine borrow is needed. (The window
+    /// itself plans under the monitor lock and copies outside it: see
+    /// `pick_monitor_frames`.)
+    #[cfg(test)]
     pub(super) fn pick(
         &mut self,
         at: usize,
@@ -202,6 +217,16 @@ impl Picker {
         gpu: &crate::renderer::GpuContext,
         egui_renderer: &mut egui_wgpu::Renderer,
     ) -> Option<egui::TextureId> {
+        match self.plan(at, frames)? {
+            Pick::Shown(id) => Some(id),
+            Pick::Copy { source, .. } => Some(self.copy(at, &source, gpu, egui_renderer)),
+        }
+    }
+
+    /// Under the monitor lock: which frame monitor `at` shows next. Either
+    /// the private copy already holds it, or the slot to copy it from. The
+    /// caller marks that slot [`Frames::reading`] until its copy is submitted.
+    pub(super) fn plan(&mut self, at: usize, frames: &Frames) -> Option<Pick> {
         let (oldest, newest) = available(frames)?;
         // Frames of another generation are numbered afresh.
         let shown = self.shown[at]
@@ -220,11 +245,27 @@ impl Picker {
         // The existing private copy is already correct; do no GPU work again.
         if shown == Some(pick) {
             if let Some((_, id)) = &self.copies[at] {
-                return Some(*id);
+                return Some(Pick::Shown(*id));
             }
         }
         #[allow(clippy::cast_possible_truncation)]
-        let (source, _) = frames.targets.get((pick % SLOTS) as usize)?;
+        let slot = (pick % SLOTS) as usize;
+        let (source, _) = frames.targets.get(slot)?;
+        Some(Pick::Copy {
+            source: source.clone(),
+            slot,
+        })
+    }
+
+    /// Outside the monitor lock: copy `source` into monitor `at`'s own
+    /// picture, submitted now, and that picture's texture.
+    pub(super) fn copy(
+        &mut self,
+        at: usize,
+        source: &wgpu::Texture,
+        gpu: &crate::renderer::GpuContext,
+        egui_renderer: &mut egui_wgpu::Renderer,
+    ) -> egui::TextureId {
         let size = wgpu::Extent3d {
             width: source.width(),
             height: source.height(),
@@ -255,7 +296,9 @@ impl Picker {
                 egui_renderer.register_native_texture(&gpu.device, &view, wgpu::FilterMode::Linear);
             self.copies[at] = Some((texture, id));
         }
-        let (copy, id) = self.copies[at].as_ref()?;
+        let (copy, id) = self.copies[at]
+            .as_ref()
+            .expect("a picture of the right size was just made");
         let mut encoder = gpu
             .device
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
@@ -263,7 +306,25 @@ impl Picker {
             });
         encoder.copy_texture_to_texture(source.as_image_copy(), copy.as_image_copy(), size);
         gpu.submit(std::iter::once(encoder.finish()));
-        Some(*id)
+        *id
+    }
+}
+
+/// What [`Picker::plan`] found to show.
+pub(super) enum Pick {
+    /// The private copy already shows it.
+    Shown(egui::TextureId),
+    /// Copy it from `source`, the ring's `slot`.
+    Copy { source: wgpu::Texture, slot: usize },
+}
+
+/// The window's copy out of monitor `at`'s `slot` is submitted: the engine
+/// may write that slot again (if the ring is still the one read from).
+pub(super) fn done_reading(shared: &mut Shared, at: usize, generation: u64, slot: usize) {
+    if let Some(frames) = shared.frames[at].as_mut() {
+        if frames.generation == generation && frames.reading == Some(slot) {
+            frames.reading = None;
+        }
     }
 }
 
@@ -379,6 +440,7 @@ mod tests {
             newest: Some(5),
             source: None,
             first_of_source: 0,
+            reading: None,
         };
         let mut picker = super::Picker::default();
         let id = picker
@@ -406,6 +468,81 @@ mod tests {
         }
         let steps = picker.stats().main;
         assert_eq!((steps.shown, steps.same_as_last, steps.skipped), (5, 1, 1));
+    }
+
+    /// The window copies its picked frame with the monitor lock released, so
+    /// a slow submit on its thread cannot hold up the engine. The engine never
+    /// waits for that copy: it skips a capture into the slot being read.
+    #[test]
+    fn the_engine_skips_a_slot_the_window_is_still_copying_and_never_waits() {
+        let gpu = crate::renderer::GpuContext::new_headless().expect("a GPU");
+        let encoder = super::PreviewEncoder::new(&gpu.device);
+        let (_source, view) = super::PreviewEncoder::new_target(&gpu.device, 64, 36);
+        let share = super::MonitorShare::default();
+        let source = |_: Option<&str>| Some((&view, 64_u32, 36_u32));
+        super::lock(&share).wants[super::MAIN] = Some(super::Want {
+            channel: None,
+            drawn: Some([64, 36]),
+        });
+        for _ in 0..4 {
+            super::capture(&share, &encoder, &gpu, source);
+        }
+        // The window plans frame 2 (one behind the newest, 3) and copies it
+        // outside the lock, marking slot 2 read.
+        let mut picker = super::Picker::default();
+        let (slot, generation) = {
+            let mut shared = super::lock(&share);
+            let frames = shared.frames[super::MAIN].as_mut().unwrap();
+            let Some(super::Pick::Copy { slot, .. }) = picker.plan(super::MAIN, frames) else {
+                panic!("a frame to copy");
+            };
+            assert_eq!(slot, 2);
+            frames.reading = Some(slot);
+            (slot, frames.generation)
+        };
+        // While it copies, the engine captures without waiting for it: into
+        // slot 0 (frame 4), then 1 (frame 5); frame 6 would be slot 2, being
+        // read, so that capture is skipped instead of overwriting it.
+        for newest in [4, 5, 5, 5] {
+            let started = std::time::Instant::now();
+            super::capture(&share, &encoder, &gpu, source);
+            assert!(started.elapsed() < std::time::Duration::from_secs(1));
+            let shared = super::lock(&share);
+            assert_eq!(
+                shared.frames[super::MAIN].as_ref().unwrap().newest,
+                Some(newest)
+            );
+        }
+        // The copy submitted: the slot is the engine's again.
+        super::done_reading(&mut super::lock(&share), super::MAIN, generation, slot);
+        super::capture(&share, &encoder, &gpu, source);
+        let shared = super::lock(&share);
+        let frames = shared.frames[super::MAIN].as_ref().unwrap();
+        assert_eq!(frames.newest, Some(6));
+        assert_eq!(frames.reading, None);
+    }
+
+    /// A read mark of a ring since replaced (a new size) is not cleared on
+    /// the new one, and the new ring starts unmarked.
+    #[test]
+    fn done_reading_only_clears_the_ring_it_marked() {
+        let mut shared = super::Shared::default();
+        shared.frames[super::MAIN] = Some(super::Frames {
+            targets: Vec::new(),
+            generation: 2,
+            newest: Some(1),
+            source: None,
+            first_of_source: 0,
+            reading: Some(3),
+        });
+        super::done_reading(&mut shared, super::MAIN, 1, 3);
+        assert_eq!(
+            shared.frames[super::MAIN].as_ref().unwrap().reading,
+            Some(3)
+        );
+        super::done_reading(&mut shared, super::MAIN, 2, 3);
+        assert_eq!(shared.frames[super::MAIN].as_ref().unwrap().reading, None);
+        super::done_reading(&mut shared, super::PREVIEW, 2, 3);
     }
 
     /// The engine copies each wanted monitor into its next picture, in

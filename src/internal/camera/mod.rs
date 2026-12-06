@@ -1082,6 +1082,8 @@ pub struct CameraManager {
     blackmagic_seen: u64,
     /// Enumeration and format probing never run on a show frame.
     discovery: discovery::Discovery<Scan>,
+    /// A stuck scan, to be told to the operator (see [`CameraManager::check_discovery_stall`]).
+    discovery_warning: Option<String>,
 }
 
 /// The OS camera effects on for this app: macOS Video Effects; none elsewhere.
@@ -1439,6 +1441,7 @@ impl CameraManager {
             profile_passes: None,
             blackmagic_seen: 0,
             discovery: discovery::Discovery::default(),
+            discovery_warning: None,
         }
     }
 
@@ -1492,12 +1495,7 @@ impl CameraManager {
         }
         self.denied = !nokhwa::nokhwa_check();
         self.effects = read_video_effects();
-        let kept: Vec<_> = self
-            .devices
-            .iter()
-            .filter(|d| self.active.contains_key(&d.id) || self.opening.contains_key(&d.id))
-            .cloned()
-            .collect();
+        let kept = self.busy_devices();
         let Some(found) = Self::find_devices(&kept) else {
             self.refresh_blackmagic();
             return;
@@ -1509,15 +1507,18 @@ impl CameraManager {
         );
     }
 
-    /// Request a reconnect/manual scan without waiting for the OS. Known
-    /// cameras keep their formats: probing opens a device, and a camera may
-    /// start capturing while this worker is running. Newly discovered devices
-    /// are probed before being published, so they cannot be opened meanwhile.
+    /// Request a reconnect/manual scan without waiting for the OS. Cameras
+    /// capturing or starting keep their formats: reading them opens the
+    /// device, which would reconfigure it mid-picture. Idle cameras are read
+    /// again, so a device whose modes changed while plugged in (an ATEM
+    /// switched to another video standard) is not left with stale formats.
+    /// A camera that starts while its formats are being read keeps the ones
+    /// it was listed with (see [`CameraManager::poll_scan`]).
     pub fn request_scan(&mut self) {
         if !self.initialized {
             return;
         }
-        let kept = self.devices.clone();
+        let kept = self.busy_devices();
         if let Err(error) = self.discovery.start(move || {
             let started = Instant::now();
             let scan = Scan {
@@ -1538,6 +1539,7 @@ impl CameraManager {
     /// Apply a completed listing, keeping device IDs and live captures. A
     /// manual scan is consumed even when no show input awaits a camera.
     pub fn poll_scan(&mut self) -> bool {
+        self.check_discovery_stall(Instant::now());
         let Some(result) = self.discovery.take() else {
             return false;
         };
@@ -1548,13 +1550,68 @@ impl CameraManager {
         self.denied = scan.denied;
         self.effects = scan.effects;
         // A failed enumeration is not evidence that every camera vanished.
-        if let Some(found) = scan.found {
+        if let Some(mut found) = scan.found {
+            self.keep_known_formats(&mut found);
             self.list(found);
         }
         // Native discovery may have advanced since the worker's snapshot,
         // and must still work when Windows camera enumeration fails.
         self.refresh_blackmagic();
         true
+    }
+
+    /// The devices capturing or starting now, whose formats are not read
+    /// again.
+    fn busy_devices(&self) -> Vec<CameraDeviceInfo> {
+        self.devices
+            .iter()
+            .filter(|d| self.active.contains_key(&d.id) || self.opening.contains_key(&d.id))
+            .cloned()
+            .collect()
+    }
+
+    /// A background listing, reconciled with what happened meanwhile: a
+    /// camera that started while the worker ran keeps the formats it was
+    /// opened against, and a known camera whose formats could not be read
+    /// (busy, or refused for a moment) keeps the ones read before.
+    fn keep_known_formats(&self, found: &mut [Found]) {
+        for f in found {
+            let Some(known) = self.devices.iter().find(|d| d.unique_id == f.unique_id) else {
+                continue;
+            };
+            let busy = self.active.contains_key(&known.id) || self.opening.contains_key(&known.id);
+            if busy || f.formats.is_empty() && f.rates.is_empty() {
+                f.formats.clone_from(&known.formats);
+                f.rates.clone_from(&known.rates);
+            }
+        }
+    }
+
+    /// How long a background scan may take before it counts as stuck in the
+    /// OS. A healthy scan, formats read, takes about a second.
+    const SCAN_STALL: Duration = Duration::from_secs(15);
+
+    /// Say so, once, when a scan is stuck in the camera driver: until it
+    /// returns or is replaced, cameras plugged back in are not found.
+    fn check_discovery_stall(&mut self, now: Instant) {
+        let message = match self.discovery.stalled(now, Self::SCAN_STALL) {
+            None => return,
+            Some(discovery::Stall::Abandoned) => {
+                "The camera driver stopped answering while Nida looked for cameras. \
+                 Nida is looking again; a camera plugged back in may take longer to appear."
+            }
+            Some(discovery::Stall::GaveUp) => {
+                "The camera driver keeps hanging when Nida looks for cameras. Cameras \
+                 unplugged or plugged in will not be found until Nida is restarted."
+            }
+        };
+        log::warn!("{message}");
+        self.discovery_warning = Some(message.to_string());
+    }
+
+    /// A camera discovery problem to tell the operator about, once.
+    pub fn take_discovery_warning(&mut self) -> Option<String> {
+        self.discovery_warning.take()
     }
 
     /// The devices a scan found, each numbered — with the number it had
@@ -3314,6 +3371,113 @@ mod tests {
         assert!(!mgr.access_denied(), "allowed at the last scan");
         mgr.denied = true;
         assert!(mgr.access_denied(), "refused at the last scan");
+    }
+
+    /// A background listing re-reads idle cameras' formats (an ATEM switched
+    /// from 50p to 60p while plugged in), but a camera that started while the
+    /// worker ran, or whose formats could not be read this time, keeps the
+    /// formats it was listed with.
+    #[test]
+    fn a_background_listing_refreshes_idle_formats_and_keeps_busy_ones() {
+        let mut mgr = CameraManager::disabled();
+        let known = |id, uid: &str, fps| CameraDeviceInfo {
+            id,
+            name: "ATEM".into(),
+            unique_id: uid.into(),
+            index: CameraIndex::Index(id),
+            formats: vec![f(1920, 1080, FrameFormat::NV12, fps)],
+            rates: vec![rate(1920, 1080, FrameFormat::NV12, f64::from(fps))],
+            follows_signal: false,
+        };
+        mgr.devices = vec![
+            known(0, "idle", 50),
+            known(1, "busy", 50),
+            known(2, "unreadable", 50),
+        ];
+        let (_tell, opened) = mpsc::channel();
+        let (done_tx, done) = mpsc::channel::<()>();
+        let thread = std::thread::spawn(move || drop(done_tx));
+        mgr.opening.insert(
+            1,
+            Opening {
+                name: "ATEM".into(),
+                sink: Arc::new(Sink::default()),
+                stop_flag: Arc::new(AtomicBool::new(false)),
+                thread,
+                done,
+                opened,
+                since: Instant::now(),
+                decks: vec!["deck-1".into()],
+                asked: false,
+                mode: None,
+            },
+        );
+        let scanned = |uid: &str, formats: Vec<CameraFormat>, rates: Vec<Rate>| Found {
+            unique_id: uid.into(),
+            name: "ATEM".into(),
+            index: CameraIndex::Index(0),
+            formats,
+            rates,
+            follows_signal: false,
+        };
+        let sixty = || {
+            (
+                vec![f(1920, 1080, FrameFormat::NV12, 60)],
+                vec![rate(1920, 1080, FrameFormat::NV12, 59.94)],
+            )
+        };
+        let (formats, rates) = sixty();
+        let mut found = vec![
+            scanned("idle", formats.clone(), rates.clone()),
+            scanned("busy", formats, rates),
+            scanned("unreadable", Vec::new(), Vec::new()),
+            scanned("new", Vec::new(), Vec::new()),
+        ];
+        assert_eq!(
+            mgr.busy_devices().iter().map(|d| d.id).collect::<Vec<_>>(),
+            [1],
+            "only a capturing or starting camera keeps its formats unread"
+        );
+        mgr.keep_known_formats(&mut found);
+        assert_eq!(found[0].formats, sixty().0, "idle: read again");
+        assert_eq!(
+            found[1].formats,
+            vec![f(1920, 1080, FrameFormat::NV12, 50)],
+            "busy: kept"
+        );
+        assert_eq!(
+            found[2].formats,
+            vec![f(1920, 1080, FrameFormat::NV12, 50)],
+            "unreadable: kept"
+        );
+        assert!(found[3].formats.is_empty(), "nothing known of a new camera");
+        mgr.opening.clear();
+    }
+
+    /// A scan stuck in the driver is said to the operator once, and a new
+    /// scan can be asked for afterwards.
+    #[test]
+    fn a_stuck_scan_is_reported_once() {
+        let mut mgr = CameraManager::disabled();
+        let (release, blocked) = mpsc::channel::<()>();
+        assert!(mgr
+            .discovery
+            .start(move || {
+                let _ = blocked.recv();
+                Scan {
+                    found: None,
+                    denied: false,
+                    effects: Vec::new(),
+                }
+            })
+            .unwrap());
+        mgr.check_discovery_stall(Instant::now());
+        assert!(mgr.take_discovery_warning().is_none(), "not stuck yet");
+        mgr.check_discovery_stall(Instant::now() + CameraManager::SCAN_STALL * 2);
+        let warning = mgr.take_discovery_warning().expect("told");
+        assert!(warning.contains("camera driver"), "{warning}");
+        assert!(mgr.take_discovery_warning().is_none(), "told once");
+        let _ = release.send(());
     }
 
     fn f(width: u32, height: u32, format: FrameFormat, fps: u32) -> CameraFormat {

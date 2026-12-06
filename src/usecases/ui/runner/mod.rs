@@ -1680,17 +1680,39 @@ impl UIRunner {
                     drawn: drawn(self.monitor_picked[monitor_frames::PREVIEW]),
                 }),
         ];
+        // Chosen under the lock, copied outside it: a submit on this thread
+        // can wait behind a slow present, and the engine's next capture must
+        // not wait for this thread (see `monitor_frames`).
+        let mut copies = Vec::new();
         for at in [monitor_frames::MAIN, monitor_frames::PREVIEW] {
             self.monitor_picked[at] = None;
-            let Some(frames) = shared.frames[at].as_ref() else {
-                continue;
-            };
             // Frames of what it shows now, not what it showed.
             let wanted = shared.wants[at].as_ref().map(|w| w.channel.clone());
+            let Some(frames) = shared.frames[at].as_mut() else {
+                continue;
+            };
             if wanted != Some(frames.source.clone()) {
                 continue;
             }
-            self.monitor_picked[at] = self.monitor_picker.pick(at, frames, gpu, egui_renderer);
+            match self.monitor_picker.plan(at, frames) {
+                None => {}
+                Some(monitor_frames::Pick::Shown(id)) => self.monitor_picked[at] = Some(id),
+                Some(monitor_frames::Pick::Copy { source, slot }) => {
+                    frames.reading = Some(slot);
+                    copies.push((at, source, slot, frames.generation));
+                }
+            }
+        }
+        drop(shared);
+        for (at, source, ..) in &copies {
+            self.monitor_picked[*at] =
+                Some(self.monitor_picker.copy(*at, source, gpu, egui_renderer));
+        }
+        if !copies.is_empty() {
+            let mut shared = monitor_frames::lock(&share);
+            for (at, _, slot, generation) in copies {
+                monitor_frames::done_reading(&mut shared, at, generation, slot);
+            }
         }
         // Also replace the textures in a retained view model. Keeping the old
         // model's monitor IDs would otherwise show a removed/cued-away input.
@@ -4458,6 +4480,9 @@ mod tests {
             ]
         );
         assert!(windows.iter().all(|w| !w.place), "asked once");
-        assert!(placements(&mut windows, 1.0).is_empty());
+        assert_eq!(
+            placements(&mut windows, 1.0),
+            [] as [(crate::usecases::ui::screen_layout::Pane, [f32; 4]); 0]
+        );
     }
 }

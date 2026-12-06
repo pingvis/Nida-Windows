@@ -282,6 +282,10 @@ mod tests {
             assert_eq!(stats.preview.shown, expected);
             assert_eq!(stats.main.same_as_last, 0);
             assert_eq!(stats.preview.skipped, 0);
+            // Each copy, made outside the lock, gave its slot back.
+            for frames in monitor_frames::lock(&share).frames.iter().flatten() {
+                assert_eq!(frames.reading, None, "a slot left marked read");
+            }
             // Both monitor textures remain visible in subsequent UI frames.
             for id in runner.monitor_picked.iter().flatten() {
                 runner.drawn_px.insert(*id, [16, 16]);
