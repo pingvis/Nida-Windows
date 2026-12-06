@@ -3440,8 +3440,10 @@ impl VideoPlayer {
         } else {
             self.seek_file(time_secs)?;
             self.sought = Some((time_secs, 0.0));
-            self.early = EARLY_AT_FIRST;
         }
+        // Either way the playhead was placed from outside: the frame nearest
+        // it shows, as after any seek (see `settle`).
+        self.early = EARLY_AT_FIRST;
         self.playback.position = time_secs;
         // The playhead moves on from the time sought, not from the last
         // tick before it: the frame there shows, not the one after.

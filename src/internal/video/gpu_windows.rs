@@ -92,21 +92,49 @@ struct InFlightCopy {
     list: dx12::ID3D12GraphicsCommandList,
     lease: super::gpu_pool::Lease<Slot>,
     _frame: ffmpeg::util::frame::video::Video,
-    _queue: dx12::ID3D12CommandQueue,
+    queue: dx12::ID3D12CommandQueue,
     device: dx12::ID3D12Device,
     fence: dx12::ID3D12Fence,
     serial: u64,
     completion_event: Option<CopyCompletion>,
 }
+/// How long a retired copy is waited for before its native objects are
+/// deliberately leaked instead of polled forever.
+const RETIRE_LIMIT: Duration = Duration::from_secs(60);
+
 impl InFlightCopy {
-    fn retire(self) {
+    /// `signalled` says whether the queue accepted the completion signal for
+    /// this copy. If it did not, the fence would never reach `serial`, so the
+    /// signal is asked for once more here; if that fails too, or the copy has
+    /// still not completed after [`RETIRE_LIMIT`], the holder is leaked rather
+    /// than released while the GPU may still use it, and the thread ends.
+    fn retire(self, signalled: bool) {
         std::thread::spawn(move || {
-            while unsafe { self.fence.GetCompletedValue() } < self.serial
-                && unsafe { self.device.GetDeviceRemovedReason() }.is_ok()
-            {
+            // SAFETY: the queue, fence and device are owned COM references
+            // retained by this holder; signalling an already-reached or
+            // repeated value is harmless.
+            let signalled =
+                signalled || unsafe { self.queue.Signal(&self.fence, self.serial) }.is_ok();
+            let started = Instant::now();
+            loop {
+                let completed = unsafe { self.fence.GetCompletedValue() };
+                if (completed >= self.serial && completed != u64::MAX)
+                    || unsafe { self.device.GetDeviceRemovedReason() }.is_err()
+                {
+                    drop(self);
+                    return;
+                }
+                if !signalled || started.elapsed() >= RETIRE_LIMIT {
+                    log::error!(
+                        "GPU video copy {} never completed; its native resources are leaked \
+                         rather than released while possibly in use",
+                        self.serial
+                    );
+                    std::mem::forget(self);
+                    return;
+                }
                 std::thread::sleep(Duration::from_millis(10));
             }
-            drop(self);
         });
     }
 }
@@ -261,6 +289,9 @@ pub(crate) struct GpuDecoder {
     fence: dx12::ID3D12Fence,
     serial: u64,
     completion_event: Option<CopyCompletion>,
+    /// Whether copies wait on a native event (not the polling fallback);
+    /// a copy that fails takes its event with it, and one is made anew.
+    use_events: bool,
     commands: Option<(
         dx12::ID3D12CommandAllocator,
         dx12::ID3D12GraphicsCommandList,
@@ -372,6 +403,7 @@ impl GpuDecoder {
             queue,
             fence,
             serial: 0,
+            use_events: completion_event.is_some(),
             completion_event,
             commands: None,
             pool: super::gpu_pool::Pool::new(counters.clone()),
@@ -584,14 +616,24 @@ impl GpuDecoder {
         unsafe {
             list.Close()?;
         }
+        // Keep the decoder's surface referenced until the copy retires.
+        // `Video::clone` cannot do this for a hardware frame: it allocates a
+        // CPU frame (which fails for D3D12) and copies only the properties.
+        // SAFETY: `frame` is a valid AVFrame; av_frame_clone adds references
+        // to its buffers and hw_frames_ctx, and the result is owned here.
+        let decoder_frame = unsafe {
+            let cloned = ffmpeg::ffi::av_frame_clone(frame.as_ptr());
+            ensure!(!cloned.is_null(), "Cannot reference the decoder frame");
+            ffmpeg::util::frame::video::Video::wrap(cloned)
+        };
         self.serial += 1;
         let serial = self.serial;
         let copy = InFlightCopy {
             allocator,
             list,
             lease,
-            _frame: frame.clone(),
-            _queue: self.queue.clone(),
+            _frame: decoder_frame,
+            queue: self.queue.clone(),
             device: self.device.clone(),
             fence: self.fence.clone(),
             serial,
@@ -600,6 +642,7 @@ impl GpuDecoder {
         // Configure must not overlap a native submission either. This queue is
         // private to the worker, so no other writer can interleave its commands.
         let mut submitted = false;
+        let mut signalled = false;
         let trace_fences = super::pacing_trace::enabled();
         let mut decode_ready = false;
         if trace_fences {
@@ -615,12 +658,15 @@ impl GpuDecoder {
             self.queue.Wait(ready, native.sync_ctx.fence_value)?;
             self.queue.ExecuteCommandLists(&[Some(copy.list.cast()?)]);
             submitted = true;
-            self.queue.Signal(&self.fence, serial)
+            self.queue.Signal(&self.fence, serial)?;
+            signalled = true;
+            Ok::<(), windows::core::Error>(())
         });
         if let Err(error) = status {
             if submitted {
-                copy.retire();
+                copy.retire(signalled);
             }
+            self.renew_completion_event();
             return Err(error.into());
         }
         let started = Instant::now();
@@ -647,7 +693,8 @@ impl GpuDecoder {
             if completed == u64::MAX || started.elapsed() >= Duration::from_secs(2) {
                 // Keep every native dependency alive if the driver has not
                 // finished. Reap off-thread; no engine/UI wait or unsafe reuse.
-                copy.retire();
+                copy.retire(true);
+                self.renew_completion_event();
                 bail!("GPU video copy timed out or the device was removed");
             }
             if let Some(event) = event_wait {
@@ -692,6 +739,14 @@ impl GpuDecoder {
             counters: self.counters.clone(),
             encoded: false,
         }))
+    }
+
+    /// A failed copy keeps (or dropped) the event it was waiting on; make a
+    /// new one so later copies are not left on the polling fallback.
+    fn renew_completion_event(&mut self) {
+        if self.use_events && self.completion_event.is_none() {
+            self.completion_event = CopyCompletion::new();
+        }
     }
 
     fn make_plane(
