@@ -85,12 +85,14 @@ minutes, not the SOAK-01 two-hour gate.
    collapse. A smaller VJ GPU (4–6 GB) would hit this with fewer inputs.
 3. **Unexplained 17 s log gap and a 6 GB memory jump at 20:24:46–20:25:03**,
    before the 4K change at 20:25:07. No test command was sent in that window.
-   The operator may have been using the app. Unresolved.
+   The operator confirmed they were using the app then; not a defect.
 4. **Single-frame mixer stalls of 230–330 ms when the Main transition type
    changed** (20:22:46 to wipe, 20:23:46 to zoom; first use of each). They did
    not recur during the fault run's repeated changes, which points to
    first-use pipeline creation on the render thread. Adding an NDI input
    (262 ms) and a display capture (273 ms) also stalled the mixer once each.
+   Maintainer decision: expected. Effects are compiled when first loaded and
+   must not all be preloaded at launch.
 5. **Failing sources are well contained.** Unreachable SRT/RTMP/HLS retry
    every 10 s with a log warning and no frame stall attributable to them. Bad
    camera, missing file and corrupt image are refused with 400. Missing NDI
@@ -100,7 +102,8 @@ minutes, not the SOAK-01 two-hour gate.
    nothing on single clicks; a double-click on CUT made exactly one cut. The
    same actions worked through the API, and clicks in the Inputs area and the
    main CUT/FADE always worked. Synthetic-input timing is a plausible cause, so
-   this needs a human click to confirm.
+   this needs a human click to confirm. The operator has also seen that panel
+   respond slowly by hand, so it is under investigation.
 7. A camera MOV pair falls back to software decode, which uploaded 4.6 GB
    over a short time. That is expected for that codec, but it is CPU and
    upload cost to note for shows.
