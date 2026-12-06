@@ -1750,11 +1750,11 @@ fn video_decode_thread<P: FramePlayer>(
             pacing_trace::emit("schedule_reset", late.as_secs_f64(), interval.as_secs_f64());
         }
         decode_clock.wake(wake, interval);
-        let woke = was_suspended && !player.playback().suspended;
+        let resumed = was_suspended && !player.playback().suspended;
         was_suspended = player.playback().suspended;
         player
             .playback()
-            .set_chase_transport(inboxes.chase.take(woke));
+            .set_chase_transport(inboxes.chase.take(resumed));
         player.playback().set_modulation(inboxes.modulation.take());
         player.playback().ticks_every = every.as_secs_f64();
 

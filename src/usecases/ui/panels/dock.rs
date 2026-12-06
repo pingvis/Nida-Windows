@@ -91,9 +91,9 @@ impl egui_dock::TabViewer for Viewer<'_> {
             | Pane::Audio
             | Pane::Setup
             | Pane::Output
-            | Pane::Timer(_) => [false, true],
+            | Pane::Timer(_)
+            | Pane::Playlist => [false, true],
             Pane::Details => [true, true],
-            Pane::Playlist => [false, true],
             Pane::Library | Pane::Channels | Pane::Layers | Pane::Inputs | Pane::Monitors => {
                 [false, false]
             }
