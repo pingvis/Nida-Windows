@@ -1785,7 +1785,7 @@ fn a_half_size_recording_that_keeps_transparency_is_filtered_as_light() {
     let half = (W / 2, H / 2);
     let out = app.add_sized_output_for_test(
         OutputTarget::Recording {
-            encoder: Default::default(),
+            encoder: varda::engine::value::render::RecordingEncoder::default(),
             path: String::new(),
             codec: varda::engine::value::render::RecordingCodec::HapAlpha,
             audio_device: None,
