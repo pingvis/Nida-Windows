@@ -14,6 +14,7 @@ mod commands;
 mod effect_loading;
 mod engine_impl;
 pub(crate) mod frame_parts;
+mod gpu_memory;
 pub(crate) mod history;
 mod inputs;
 /// Interactive mode for HTML decks (feature `html`). See /spec/html-source.md §4.
@@ -421,6 +422,8 @@ pub(crate) struct FrameStats {
     pub control_rate: crate::engine::ControlRateStats,
     /// Where the GPU's time goes, by part of the app, a second at a time.
     pub gpu_time: crate::renderer::gpu_time::GpuTime,
+    /// What is watched of the GPU's memory (see `VardaApp::watch_gpu_memory`).
+    pub gpu_memory: gpu_memory::GpuMemoryWatch,
 }
 
 /// Frame intervals the performance figures cover: five seconds at 60.
@@ -1126,6 +1129,13 @@ impl VardaApp {
         let calibration_textures =
             crate::renderer::context::create_calibration_textures(&gpu.device, &gpu.queue, 8);
         let mixer = Mixer::new(&gpu, DEFAULT_RENDER_WIDTH, DEFAULT_RENDER_HEIGHT)?;
+        let gpu_id = {
+            let info = gpu.adapter.get_info();
+            crate::sysmon::GpuId {
+                vendor: info.vendor,
+                device: info.device,
+            }
+        };
         let preset_library = crate::persistence::presets::PresetLibrary::load(&workspace);
 
         let waiting_for_sound = audio_inputs_pending.is_some();
@@ -1255,7 +1265,7 @@ impl VardaApp {
                 fps_history: std::collections::VecDeque::with_capacity(60),
                 fps_smoothed: 0.0,
                 frame_count: 0,
-                system_monitor: crate::sysmon::SystemMonitor::new(),
+                system_monitor: crate::sysmon::SystemMonitor::watching(Some(gpu_id)),
                 last_frame_submits: 0,
                 start_instant: std::time::Instant::now(),
                 frame_time_secs: 0.0,
@@ -1274,6 +1284,7 @@ impl VardaApp {
                 control_rate: crate::engine::ControlRateStats::default(),
                 control_queue: crate::engine::ControlQueueStats::default(),
                 gpu_time: crate::renderer::gpu_time::GpuTime::default(),
+                gpu_memory: gpu_memory::GpuMemoryWatch::default(),
             },
             session: SessionState {
                 workspace,
@@ -2103,6 +2114,7 @@ impl VardaApp {
             width,
             height
         );
+        self.log_gpu_memory("before the change");
         let from = (self.render_width, self.render_height);
         self.render_width = width;
         self.render_height = height;
@@ -2132,6 +2144,7 @@ impl VardaApp {
         self.session
             .notifications
             .info(format!("📐 Resolution changed to {width}×{height}"));
+        self.warn_if_size_overfills_gpu(width, height);
         if !stopped.is_empty() {
             self.session.notifications.warn(format!(
                 "⏹ Stopped {} to resize: {}",

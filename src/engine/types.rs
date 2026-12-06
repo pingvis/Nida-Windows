@@ -101,6 +101,8 @@ pub enum ClipboardKind {
 /// `UIData` is derived from this for the egui UI consumer.
 /// How evenly frames are started and shown — for telling a judder's cause:
 /// frames started late (the renderer), or presented unevenly (an output).
+// Each bool is a separate figure a reader of `/api/state` looks for by name.
+#[allow(clippy::struct_excessive_bools)]
 #[derive(Clone, Debug, Default, Serialize, utoipa::ToSchema)]
 pub struct PacingSnapshot {
     /// What starts each frame: a screen's refresh ("display 2 at 60.00 Hz,
@@ -179,6 +181,22 @@ pub struct PacingSnapshot {
     /// as its draws keep doing so. Its tile shows its last picture.
     #[serde(default)]
     pub tiles_resting: Vec<usize>,
+    /// Every off-air tile is held, its last picture shown, because the
+    /// GPU's memory is short (see `Mixer::hold_tiles`).
+    #[serde(default)]
+    pub tiles_held: bool,
+    /// What the OS lets Nida keep in the GPU's own memory, in bytes
+    /// (Windows); absent where it does not say.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gpu_memory_budget: Option<u64>,
+    /// What Nida keeps there now, in bytes; past the budget, the rest is
+    /// in system memory and every frame that touches it waits on the bus.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gpu_memory_used: Option<u64>,
+    /// Full-frame colour targets the show holds at its size: a floor for
+    /// its GPU memory (see `Mixer::full_frame_targets`).
+    #[serde(default)]
+    pub full_frame_targets: usize,
     /// How busy the GPU is (0–100), as the OS reports it (macOS: the
     /// accelerator's "Device Utilization %"); absent where it does not.
     #[serde(default, skip_serializing_if = "Option::is_none")]

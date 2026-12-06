@@ -434,6 +434,7 @@ impl VardaApp {
             .duration_since(self.frame_stats.start_instant)
             .as_secs_f64();
         self.frame_stats.system_monitor.update();
+        self.watch_gpu_memory();
     }
 
     /// Write the present trace once its time is up (see `TracePresents`).

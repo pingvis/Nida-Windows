@@ -5,6 +5,7 @@ pub mod media;
 pub mod playlist;
 pub mod presenter;
 mod render;
+pub(crate) use render::standby_texture;
 pub mod slides;
 mod source;
 pub mod svg;
@@ -956,7 +957,9 @@ pub struct Deck {
     /// Texture view
     pub texture_view: wgpu::TextureView,
 
-    /// Secondary texture for ping-pong rendering in effect chain
+    /// Secondary texture for ping-pong rendering in effect chain: the
+    /// texture's size only while the deck has effects, a single texel
+    /// otherwise (see `Deck::fit_texture_b`).
     texture_b: wgpu::Texture,
     texture_b_view: wgpu::TextureView,
 
