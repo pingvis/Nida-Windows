@@ -203,8 +203,11 @@ pub fn open_live(
     bus_gain: Arc<AtomicU32>,
 ) -> Result<DeviceOutput> {
     let host = cpal::default_host();
-    let device = named(host.output_devices().context("listing sound devices")?, name)
-        .with_context(|| format!("no sound device called '{name}'"))?;
+    let device = named(
+        host.output_devices().context("listing sound devices")?,
+        name,
+    )
+    .with_context(|| format!("no sound device called '{name}'"))?;
     let supported = pick_config(
         device
             .supported_output_configs()
@@ -368,8 +371,11 @@ pub fn input_devices() -> Vec<(String, u16)> {
 /// cannot be built or started.
 pub fn open(name: &str, first_channel: u16, ring: Arc<OutputRing>) -> Result<DeviceOutput> {
     let host = cpal::default_host();
-    let device = named(host.output_devices().context("listing sound devices")?, name)
-        .with_context(|| format!("no sound device called '{name}'"))?;
+    let device = named(
+        host.output_devices().context("listing sound devices")?,
+        name,
+    )
+    .with_context(|| format!("no sound device called '{name}'"))?;
     // The mix rate if the device offers it (no resampling at all), with
     // enough channels for the pair, or as many as it has; otherwise
     // whatever it prefers.

@@ -2326,7 +2326,10 @@ mod tests {
             "Microphone (USB Audio CODEC)",
             "Microphone",
         ];
-        assert_eq!(super::saved_device_at(&names, "Microphone (USB Audio CODEC)"), Some(1));
+        assert_eq!(
+            super::saved_device_at(&names, "Microphone (USB Audio CODEC)"),
+            Some(1)
+        );
         assert_eq!(super::saved_device_at(&names, "Microphone"), Some(2));
         let renamed = &names[..2];
         let legacy = super::saved_device_at(renamed, "Microphone");
