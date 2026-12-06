@@ -5908,18 +5908,39 @@ mod tests {
         app.registry.scan().unwrap();
         let master_effects = app.mixer.master_effects().len();
         let faults = app.context.errors.fault_count();
-        let refused = app.execute_command(EngineCommand::AddEffect {
+        let added = app.execute_command(EngineCommand::AddEffect {
             target: EffectTarget::Master,
             shader_name: "frame_adrift".into(),
         });
-        let CommandResult::Err { message, .. } = refused else {
-            panic!("put on: {refused:?}");
+        // Effects are built off the show's thread on Windows: the command is
+        // taken, and the effect stays bypassed until it is built — or, as
+        // here, refused, which is said once the build is done.
+        assert!(matches!(added, CommandResult::OkWithId { .. }), "{added:?}");
+        assert_eq!(app.mixer.master_effects().len(), master_effects + 1);
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        let message = loop {
+            app.poll_effect_loading();
+            let said = app
+                .session
+                .notifications
+                .visible()
+                .iter()
+                .map(|n| n.message.clone())
+                .find(|m| m.starts_with("Could not load effect 'frame_adrift'"));
+            if let Some(said) = said {
+                break said;
+            }
+            assert!(std::time::Instant::now() < until, "never refused");
+            std::thread::sleep(std::time::Duration::from_millis(10));
         };
         assert!(message.contains("The GPU would not have"), "{message}");
-        assert_eq!(
-            app.mixer.master_effects().len(),
-            master_effects,
-            "nothing put on"
+        let effect = app.mixer.master_effects().last().expect("the effect");
+        assert!(
+            matches!(
+                effect.load_state(),
+                crate::engine::EffectLoadState::Failed { .. }
+            ),
+            "shown as failed, never drawn"
         );
         assert_eq!(
             app.context.errors.fault_count(),

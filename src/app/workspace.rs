@@ -1487,10 +1487,8 @@ impl VardaApp {
         let warnings = self.input.timecode.apply_config(
             &config,
             |name| {
-                audio
-                    .iter()
-                    .find(|(_, device)| device == name)
-                    .map(|(id, _)| *id)
+                let names: Vec<&str> = audio.iter().map(|(_, device)| device.as_str()).collect();
+                crate::audio::saved_device_at(&names, name).map(|at| audio[at].0)
             },
             |name| {
                 midi.iter()

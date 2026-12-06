@@ -3660,11 +3660,10 @@ impl AudioEngine {
             .cloned()
             .collect();
         for input in pending {
-            let Some(id) = capture
-                .devices()
-                .iter()
-                .find(|d| d.name == input.device)
-                .map(|d| d.id)
+            let devices = capture.devices();
+            let names: Vec<&str> = devices.iter().map(|d| d.name.as_str()).collect();
+            let Some(id) =
+                crate::audio::saved_device_at(&names, &input.device).map(|at| devices[at].id)
             else {
                 continue;
             };

@@ -87,19 +87,20 @@ impl VardaApp {
             .to_config(&manager.devices, &self.input.auto_map_engine);
         // Retain bindings for absent controllers. Connected controllers use
         // live mappings, so deleting a binding does not resurrect it on save.
+        // The store keeps those it loaded waiting (`MidiMappingStore::waiting`)
+        // and `to_config` writes them already: one of the file's is added only
+        // when the store does not have that control, or every save would
+        // write it once more.
         if let Some(saved) = &self.input.saved_midi {
-            config.mappings.extend(
-                saved
-                    .mappings
-                    .iter()
-                    .filter(|entry| {
-                        !manager
-                            .devices
-                            .values()
-                            .any(|device| device.name == entry.device_name)
-                    })
-                    .cloned(),
-            );
+            for entry in &saved.mappings {
+                let connected = manager
+                    .devices
+                    .values()
+                    .any(|device| device.name == entry.device_name);
+                if !connected && !config.mappings.iter().any(|kept| kept.same_control(entry)) {
+                    config.mappings.push(entry.clone());
+                }
+            }
         }
         Some(config)
     }

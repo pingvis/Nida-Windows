@@ -2408,8 +2408,12 @@ mod tests {
         pipeline: &BlitPipeline,
     ) -> Vec<[f32; 4]> {
         blit_columns_with(ctx, columns, to, pipeline, |pipeline| {
-            let (scale, offset) = part.unwrap_or(([1.0, 1.0], [0.0, 0.0]));
-            pipeline.set_uv_transform_of(&ctx.queue, 1.0, scale, offset, false, coded);
+            // Only a part or a coded read rewrites the parameters: a whole,
+            // plain blit keeps what the caller set (an instance's opacity).
+            if part.is_some() || coded {
+                let (scale, offset) = part.unwrap_or(([1.0, 1.0], [0.0, 0.0]));
+                pipeline.set_uv_transform_of(&ctx.queue, 1.0, scale, offset, false, coded);
+            }
         })
     }
 

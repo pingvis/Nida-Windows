@@ -153,3 +153,21 @@ optimized branch build (SHA-256 `F602B7893F6A0F3B8D51B3A986E7C41E8BE85EF73686848
 windowed direct 59.94 fps, 0 Main skips; windowed split 60.37 fps, 0 skips; headless 59.64 fps.
 All GPU-resident, same limits as above. Not yet exercised: a real hung camera driver and a
 real slow-present stall on the laptop.
+
+### Remaining merge-area test failures
+
+Each of the 7 failures above was triaged. Three hid real bugs:
+
+| Test | Cause | Fix |
+| --- | --- | --- |
+| `cached_blits_share_only_immutable_resources`, `cached_blits_separate_devices_formats_and_blend_states` | Real: since the merge, `blit_columns_through` skipped writing a cached blit's params when it had no column part, so a reused blit drew with the previous opacity | Params are written again whenever a part or coded value is given (`blit.rs`) |
+| `midi_mappings_of_a_controller_not_plugged_in_stay_the_shows` | Real: mappings of an unplugged controller were written twice per save (once from the store's waiting list, once from the loaded file) and grew on every open and save | The file's entries are added only for controls the store does not hold (`midi_config_for_save`) |
+| `a_saved_ltc_patch_is_restored_against_the_interface_of_that_name` | Real, Windows only: cpal 0.17 names WASAPI endpoints by their bare description, so every microphone was "Microphone" and every output "Speakers". Saved LTC patches, audio bands, output routing and the DeckLink sync probe matched the first device of that name | Sound devices are named by the endpoint's friendly name ("Microphone (USB Audio CODEC)"), the name shows saved before 0.17 hold (`audio::device_label`) |
+| `a_live_source_keeps_how_its_picture_is_fitted` | The fork's browser size and rate were always written, so an older show's Html source saved back changed | Width/height are written only when set, fps only when not the default 30 |
+| `an_effect_the_gpu_will_not_have_says_what_the_gpu_said` | Test predates the fork's background effect loading: the command is accepted and the GPU's refusal arrives when the build finishes | Test now waits for the refusal notice, checks the GPU's message, that the effect is marked failed, and that no device fault is left |
+| `only_a_whole_path_stands_in_for_downloads` | Test used a macOS absolute path, which is relative on Windows | Test uses a drive path on Windows and checks a drive-relative `\Stills` is refused |
+
+Regression added: `a_sound_device_is_named_by_its_friendly_name_on_windows`.
+Not verified on hardware: a show with two identical USB interfaces; output routing
+by name on the operator's rig after the rename (shows saved by builds using cpal 0.17
+hold the bare names and need their device re-picked once).

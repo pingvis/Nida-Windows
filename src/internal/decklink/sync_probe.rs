@@ -207,7 +207,7 @@ fn measure(wanted: &str) -> Result<String, String> {
         .input_devices()
         .map_err(|e| format!("no sound devices: {e}"))?
         .filter_map(|d| {
-            let name = d.description().ok()?.name().to_string();
+            let name = crate::audio::device_label(&d.description().ok()?);
             input::same_box(&name, &device.name).then_some((name, d))
         })
         .collect();

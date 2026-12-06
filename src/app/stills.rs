@@ -306,10 +306,17 @@ mod tests {
         assert_eq!(folder_named(None), None);
         assert_eq!(folder_named(Some("stills".into())), None);
         assert_eq!(folder_named(Some("".into())), None);
-        assert_eq!(
-            folder_named(Some("/Volumes/Disk/stills".into())),
-            Some(PathBuf::from("/Volumes/Disk/stills"))
-        );
+        // Whole on this system: a drive on Windows, the root elsewhere.
+        let whole = if cfg!(windows) {
+            r"D:\Stills"
+        } else {
+            "/Volumes/Disk/stills"
+        };
+        assert_eq!(folder_named(Some(whole.into())), Some(PathBuf::from(whole)));
+        if cfg!(windows) {
+            // Hangs on the drive Nida was started from: not whole.
+            assert_eq!(folder_named(Some(r"\Stills".into())), None);
+        }
     }
 
     /// As the docs give it: nothing named is Main's picture.

@@ -203,10 +203,7 @@ pub fn open_live(
     bus_gain: Arc<AtomicU32>,
 ) -> Result<DeviceOutput> {
     let host = cpal::default_host();
-    let device = host
-        .output_devices()
-        .context("listing sound devices")?
-        .find(|d| device_name(d).as_deref() == Some(name))
+    let device = named(host.output_devices().context("listing sound devices")?, name)
         .with_context(|| format!("no sound device called '{name}'"))?;
     let supported = pick_config(
         device
@@ -308,8 +305,21 @@ fn fade(block: &mut [Frame], heard: &mut f32, out: bool) {
     }
 }
 
+/// The device a show names, of `devices`: see [`crate::audio::saved_device_at`].
+fn named(devices: impl Iterator<Item = cpal::Device>, name: &str) -> Option<cpal::Device> {
+    let mut found: Vec<(String, cpal::Device)> = devices
+        .filter_map(|d| Some((device_name(&d)?, d)))
+        .collect();
+    let names: Vec<&str> = found.iter().map(|(n, _)| n.as_str()).collect();
+    let at = crate::audio::saved_device_at(&names, name)?;
+    Some(found.swap_remove(at).1)
+}
+
 fn device_name(device: &cpal::Device) -> Option<String> {
-    device.description().ok().map(|d| d.name().to_string())
+    device
+        .description()
+        .ok()
+        .map(|d| crate::audio::device_label(&d))
 }
 
 /// Every sound output device, by name, with its most outputs (0 when it
@@ -358,10 +368,7 @@ pub fn input_devices() -> Vec<(String, u16)> {
 /// cannot be built or started.
 pub fn open(name: &str, first_channel: u16, ring: Arc<OutputRing>) -> Result<DeviceOutput> {
     let host = cpal::default_host();
-    let device = host
-        .output_devices()
-        .context("listing sound devices")?
-        .find(|d| device_name(d).as_deref() == Some(name))
+    let device = named(host.output_devices().context("listing sound devices")?, name)
         .with_context(|| format!("no sound device called '{name}'"))?;
     // The mix rate if the device offers it (no resampling at all), with
     // enough channels for the pair, or as many as it has; otherwise
@@ -449,10 +456,7 @@ impl DeviceInput {
 #[cfg(not(all(target_os = "windows", feature = "screen-capture")))]
 pub fn open_input(name: &str) -> Result<(DeviceInput, super::LiveFeed)> {
     let host = cpal::default_host();
-    let device = host
-        .input_devices()
-        .context("listing sound devices")?
-        .find(|d| device_name(d).as_deref() == Some(name))
+    let device = named(host.input_devices().context("listing sound devices")?, name)
         .with_context(|| format!("no sound input called '{name}'"))?;
     let config = device
         .default_input_config()

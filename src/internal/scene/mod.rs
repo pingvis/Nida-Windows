@@ -515,6 +515,17 @@ fn default_browser_fps() -> u32 {
     30
 }
 
+// serde's skip_serializing_if passes a reference.
+#[allow(clippy::trivially_copy_pass_by_ref)]
+fn is_default_browser_fps(fps: &u32) -> bool {
+    *fps == default_browser_fps()
+}
+
+#[allow(clippy::trivially_copy_pass_by_ref)]
+fn is_zero(value: &u32) -> bool {
+    *value == 0
+}
+
 /// What generates the base image for a deck.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "type")]
@@ -654,11 +665,16 @@ pub enum SourceConfig {
     /// HTML content source (URL or file path, rendered via Servo)
     Html {
         url: String,
-        #[serde(default)]
+        // Written only when set, so a show saved before the page's size and
+        // rate were kept is written back as it was.
+        #[serde(default, skip_serializing_if = "is_zero")]
         width: u32,
-        #[serde(default)]
+        #[serde(default, skip_serializing_if = "is_zero")]
         height: u32,
-        #[serde(default = "default_browser_fps")]
+        #[serde(
+            default = "default_browser_fps",
+            skip_serializing_if = "is_default_browser_fps"
+        )]
         fps: u32,
         /// How its picture is fitted to the frame; absent, Fill — as in a
         /// show saved before it was kept.

@@ -436,10 +436,50 @@ const OPEN_RETRY: std::time::Duration = std::time::Duration::from_secs(2);
 /// An input device's name as listed: its description's, or a stand-in by
 /// its place when it has none.
 fn input_name(i: usize, device: &cpal::Device) -> String {
-    device.description().map_or_else(
-        |_| format!("Audio Input {i}"),
-        |desc| desc.name().to_string(),
-    )
+    device
+        .description()
+        .map_or_else(|_| format!("Audio Input {i}"), |desc| device_label(&desc))
+}
+
+/// The name a sound device is shown, saved and found again by.
+///
+/// On Windows, cpal names an endpoint by its bare description — every
+/// microphone "Microphone", every output "Speakers" — and gives the
+/// endpoint's friendly name, "Microphone (USB Audio CODEC)", as the first
+/// extended line. The friendly name is what tells two interfaces apart and
+/// what shows saved before cpal 0.17 hold, so it is the name used.
+pub(crate) fn device_label(description: &cpal::DeviceDescription) -> String {
+    label_of(description.name(), description.extended())
+}
+
+/// Where in `names` the sound device a show saved as `saved` is: the one of
+/// that name or, failing that, for a show saved while Windows devices were
+/// named by their bare description ("Microphone"), the first whose friendly
+/// name is that description with its interface after it
+/// ("Microphone (USB Audio CODEC)") — the device such a show opened then.
+pub(crate) fn saved_device_at<S: AsRef<str>>(names: &[S], saved: &str) -> Option<usize> {
+    names
+        .iter()
+        .position(|name| name.as_ref() == saved)
+        .or_else(|| {
+            if !cfg!(windows) {
+                return None;
+            }
+            names.iter().position(|name| {
+                name.as_ref()
+                    .strip_prefix(saved)
+                    .is_some_and(|rest| rest.starts_with(" (") && rest.ends_with(')'))
+            })
+        })
+}
+
+fn label_of(name: &str, extended: &[String]) -> String {
+    if cfg!(windows) {
+        if let Some(friendly) = extended.first().filter(|line| !line.trim().is_empty()) {
+            return friendly.clone();
+        }
+    }
+    name.to_string()
 }
 
 /// Where `device` was, listed under a stand-in name, its description
@@ -1577,7 +1617,7 @@ impl AudioManager {
         // enumerates first). Queried here, off the per-frame hot path.
         let default_name = host
             .default_input_device()
-            .and_then(|d| d.description().ok().map(|desc| desc.name().to_string()));
+            .and_then(|d| d.description().ok().map(|desc| device_label(&desc)));
         let default = Self::pick_default_input(default_name.as_deref(), &devices);
         (devices, default)
     }
@@ -2257,6 +2297,42 @@ mod tests {
         );
         assert_eq!(counts.coming(rx.len()).0, rx.len() + 3);
         assert_eq!(counts.chunk.load(Ordering::Relaxed), 6, "its last chunk");
+    }
+
+    /// Two microphones on Windows are told apart by their friendly names;
+    /// elsewhere, and with no friendly name, the description's name is it.
+    #[test]
+    fn a_sound_device_is_named_by_its_friendly_name_on_windows() {
+        let friendly = vec!["Microphone (USB Audio CODEC)".to_string()];
+        let expected = if cfg!(windows) {
+            "Microphone (USB Audio CODEC)"
+        } else {
+            "Microphone"
+        };
+        assert_eq!(super::label_of("Microphone", &friendly), expected);
+        assert_eq!(super::label_of("Microphone", &[]), "Microphone");
+        assert_eq!(
+            super::label_of("Microphone", &[" ".to_string()]),
+            "Microphone"
+        );
+    }
+
+    /// A show saved while Windows devices went by their bare description
+    /// still finds its device; an exact name always wins.
+    #[test]
+    fn a_device_saved_under_its_bare_windows_name_is_still_found() {
+        let names = [
+            "Microphone (Webcam)",
+            "Microphone (USB Audio CODEC)",
+            "Microphone",
+        ];
+        assert_eq!(super::saved_device_at(&names, "Microphone (USB Audio CODEC)"), Some(1));
+        assert_eq!(super::saved_device_at(&names, "Microphone"), Some(2));
+        let renamed = &names[..2];
+        let legacy = super::saved_device_at(renamed, "Microphone");
+        assert_eq!(legacy, if cfg!(windows) { Some(0) } else { None });
+        assert_eq!(super::saved_device_at(renamed, "Micro"), None);
+        assert_eq!(super::saved_device_at(renamed, "Line In"), None);
     }
 
     fn listed(devices: &[(u32, &str)]) -> Vec<AudioDeviceInfo> {
