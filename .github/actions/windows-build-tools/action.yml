@@ -1,0 +1,55 @@
+name: Windows build tools
+description: FFmpeg 9 SDK, libclang 20 and the native AEC3 library, with the AEC3 build cached.
+# Run after ilammy/msvc-dev-cmd: the cache key names the exact cl.exe.
+inputs:
+  github-token:
+    description: Token for the FFmpeg release lookup.
+    required: false
+    default: ''
+  ffmpeg:
+    description: Also set up FFmpeg and libclang. 'false' builds or restores only AEC3.
+    required: false
+    default: 'true'
+runs:
+  using: composite
+  steps:
+    # The AEC3 build is ~380 C++ objects, about three minutes of every Windows
+    # job. Its output is two files. build-windows-aec.py already re-verifies a
+    # restored library against its inputs (vendored archives, wrapper, recipe,
+    # cl.exe hash, Meson/Ninja pins) and rebuilds on any mismatch, so a stale
+    # entry costs a rebuild, never a wrong library. The key carries the same
+    # inputs so a changed compiler or recipe saves a fresh entry.
+    - name: Identify AEC3 compiler
+      id: aec-key
+      shell: pwsh
+      run: |
+        $ErrorActionPreference = 'Stop'
+        $cl = (Get-Command cl.exe -ErrorAction Stop).Source
+        $hash = (Get-FileHash -LiteralPath $cl -Algorithm SHA256).Hash.Substring(0, 16).ToLowerInvariant()
+        "compiler=$hash" >> $env:GITHUB_OUTPUT
+    - name: Restore AEC3 library cache
+      id: aec-cache
+      uses: actions/cache/restore@v5
+      with:
+        key: ${{ runner.os }}-${{ runner.arch }}-aec3-v1-${{ steps.aec-key.outputs.compiler }}-${{ hashFiles('vendor/webrtc-aec3/upstream/**', 'vendor/webrtc-aec3/src/**', 'vendor/webrtc-aec3/include/**', 'scripts/ci/build-windows-aec.py', 'scripts/ci/setup-windows-aec.ps1') }}
+        path: |
+          ${{ runner.temp }}/nida-build-tools/aec/nida_aec.lib
+          ${{ runner.temp }}/nida-build-tools/aec/nida-aec-build.json
+    - name: Set up FFmpeg 9, libclang 20 and AEC3
+      if: inputs.ffmpeg == 'true'
+      shell: pwsh
+      env:
+        GITHUB_TOKEN: ${{ inputs.github-token }}
+      run: ./scripts/ci/setup-windows-build.ps1 -ToolsDirectory (Join-Path $env:RUNNER_TEMP 'nida-build-tools')
+    - name: Set up AEC3 only
+      if: inputs.ffmpeg != 'true'
+      shell: pwsh
+      run: ./scripts/ci/setup-windows-aec.ps1 -ToolsDirectory (Join-Path $env:RUNNER_TEMP 'nida-build-tools/aec')
+    - name: Save AEC3 library cache
+      if: steps.aec-cache.outputs.cache-hit != 'true'
+      uses: actions/cache/save@v5
+      with:
+        key: ${{ steps.aec-cache.outputs.cache-primary-key }}
+        path: |
+          ${{ runner.temp }}/nida-build-tools/aec/nida_aec.lib
+          ${{ runner.temp }}/nida-build-tools/aec/nida-aec-build.json
