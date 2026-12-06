@@ -875,7 +875,7 @@ mod tests {
     }
     use super::{
         apps_of, device_name, is_web_talks, is_webkit_helper, listed_under, only_the_tap,
-        owning_app, process_birth, set_web_talk_pids, ListedUnder,
+        owning_app, set_web_talk_pids, ListedUnder,
     };
 
     /// A program outside any app that works for an app is listed under that
@@ -963,10 +963,10 @@ mod tests {
     #[test]
     fn a_process_is_told_apart_by_when_it_started() {
         let me = i32::try_from(std::process::id()).unwrap();
-        let born = process_birth(me);
+        let born = super::process_birth(me);
         assert!(born.is_some());
-        assert_eq!(process_birth(me), born);
-        assert_eq!(process_birth(-5), None);
+        assert_eq!(super::process_birth(me), born);
+        assert_eq!(super::process_birth(-5), None);
     }
 
     /// Web talks' sound is this Nida's own `WebKit` processes, as its

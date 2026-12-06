@@ -240,15 +240,6 @@ impl DisplayClock {
         self.refresh_hz
     }
 
-    /// Whether this clock is the one wanted: the screen `display`, a frame
-    /// every `every` refreshes, at `hz` (see [`same_clock`]).
-    pub fn is(&self, display: u32, every: u32, hz: f64) -> bool {
-        same_clock(
-            (self.display, self.every, self.refresh_hz),
-            (display, every, hz),
-        )
-    }
-
     /// Whether refreshes are arriving: once one has, and none is overdue.
     pub fn running(&self) -> bool {
         let last = self.shared.last.load(Ordering::Relaxed);

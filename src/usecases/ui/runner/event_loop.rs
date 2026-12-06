@@ -117,8 +117,9 @@ impl ApplicationHandler for UIRunner {
                     winit::window::Icon::from_rgba(rgba.into_raw(), w, h).ok()
                 })
             };
-            let mut window_attrs =
-                crate::app::app_id::tagged(control_window(), crate::app::app_id::MAIN);
+            // Titled as starting until initialization completes, when it is
+            // set to "Nida". (`control_window` already carries the app id.)
+            let mut window_attrs = control_window().with_title("Nida — Starting…");
             if let Some(icon) = window_icon {
                 window_attrs = window_attrs.with_window_icon(Some(icon));
             }

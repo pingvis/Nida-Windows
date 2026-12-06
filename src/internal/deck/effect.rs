@@ -84,7 +84,7 @@ impl Effect {
                     mip_level_count: 1,
                     sample_count: 1,
                     dimension: wgpu::TextureDimension::D2,
-                    // Data texture (packed analyzer output) â€” NOT part of the
+                    // Data texture (packed analyzer output) — NOT part of the
                     // color path. Format is the encoding; do not make this float.
                     format: wgpu::TextureFormat::Rgba8Unorm,
                     usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
@@ -105,7 +105,7 @@ impl Effect {
             context,
             &spirv,
             target_format,
-            true, // has_input_image â€” it's a filter
+            true, // has_input_image — it's a filter
             num_passes,
             imported_textures.len(),
             preprocessor_textures.len(),
@@ -159,7 +159,7 @@ impl Effect {
             });
             let view_a = tex_a.create_view(&wgpu::TextureViewDescriptor::default());
 
-            // Double-buffered whether persistent or not â€” see the note in
+            // Double-buffered whether persistent or not — see the note in
             // source.rs: a single-textured pass target aliases COLOR_TARGET with
             // RESOURCE in its own pass and wgpu rejects it.
             let (tex_b, view_b) = if coded_input {
@@ -335,7 +335,7 @@ impl Effect {
         self.offline = Some(why);
     }
 
-    /// The effect's name: its shader's, or â€” kept offline â€” the missing
+    /// The effect's name: its shader's, or — kept offline — the missing
     /// shader file's.
     pub fn name(&self) -> String {
         match (&self.offline, &self.show_path) {
@@ -349,7 +349,7 @@ impl Effect {
 
     /// The shader's path as a save writes it: the file this effect was made
     /// from, or the show's own when this copy's shader of the same name
-    /// stood in for a file gone â€” written back as it was, so the Nida that
+    /// stood in for a file gone — written back as it was, so the Nida that
     /// has the file there still finds it.
     pub fn saved_path(&self) -> &str {
         self.show_path
@@ -461,7 +461,7 @@ impl Effect {
 
     /// Run on a clear frame it leaves it clear: a layer's mask with no
     /// shape, which does nothing, or a crop or Transform that only places
-    /// the picture (`is_static_framing`) â€” but a crop with its border on,
+    /// the picture (`is_static_framing`) — but a crop with its border on,
     /// which draws the border whatever is in the frame.
     pub(crate) fn keeps_clear(&self, modulation: &crate::modulation::ModulationEngine) -> bool {
         if self.is_idle_layer_mask() {
@@ -516,7 +516,7 @@ impl Effect {
         ))
     }
 
-    /// A transform that only moves and scales â€” not turned, not wrapped, not
+    /// A transform that only moves and scales — not turned, not wrapped, not
     /// masked or modulated: where the picture's centre goes (offset from the
     /// frame's, in frame units) and its scale. Such a move can be done by the
     /// pass that draws the picture (see `Deck::folded_placement`).
@@ -574,7 +574,7 @@ impl Effect {
     /// crop, moved and scaled by transform. `None` for anything else, or
     /// framing that is modulated, inverted, rotated or wrapped.
     ///
-    /// `fringe` is how many texels an edge may be soft by â€” crop
+    /// `fringe` is how many texels an edge may be soft by — crop
     /// anti-aliases its edges, and transform resamples them.
     pub(crate) fn opaque_after(
         &self,
@@ -622,8 +622,8 @@ impl Effect {
         if wraps || rotation.abs() > 1e-6 {
             return None;
         }
-        // The shader shows source point p at (p âˆ’ Â½)Â·scale + Â½ + position â€”
-        // its mirror, flipped â€” and nothing for a point off the source's
+        // The shader shows source point p at (p − ½)·scale + ½ + position —
+        // its mirror, flipped — and nothing for a point off the source's
         // frame, whose edge is then an edge of the picture.
         let flip = self.flips();
         let mirrored = |v: f32, axis: usize| if flip[axis] { 1.0 - v } else { v };
@@ -649,7 +649,7 @@ impl Effect {
         Some(Area::around(within.corners().map(place)))
     }
 
-    /// The parts of its input this effect reads to put out `areas` (UV) â€”
+    /// The parts of its input this effect reads to put out `areas` (UV) —
     /// the same for a pointwise filter, moved back through a transform on
     /// a frame `aspect` wide per unit high, `size` in pixels, and as far
     /// round as its filter reaches (see [`transform_reach`]) — or `None`
@@ -741,7 +741,7 @@ impl Effect {
     ///
     /// # Errors
     ///
-    /// Never fails today â€” recording the render passes is infallible. The
+    /// Never fails today — recording the render passes is infallible. The
     /// `Result` is kept so callers stay source-compatible if a fallible step
     /// (pipeline recreation, pass-buffer reallocation) is added later.
     ///
@@ -771,7 +771,7 @@ impl Effect {
 
     /// [`Self::apply_with_modulation`], putting out only the parts `within`
     /// (scissor rectangles) and leaving the rest of `output_view` as it was
-    /// â€” or all of it for `None`. A multi-pass effect still runs its own
+    /// — or all of it for `None`. A multi-pass effect still runs its own
     /// passes whole; only the last, into `output_view`, is limited.
     ///
     /// # Errors
@@ -1079,7 +1079,7 @@ impl Effect {
 
                     if own_uniforms.is_some() {
                         // In its turn, after what was drawn before it this
-                        // frame â€” the picture it reads. Submitted at once
+                        // frame — the picture it reads. Submitted at once
                         // (as below) it would run before that: it would read
                         // the input as the frame before left it, which, the
                         // deck's two textures taking turns, is the picture
@@ -1087,7 +1087,7 @@ impl Effect {
                         cmd_buffers.push(encoder.finish());
                     } else {
                         // With the pipeline's one uniform buffer, a pass MUST
-                        // be submitted at once â€” update_uniforms() overwrites
+                        // be submitted at once — update_uniforms() overwrites
                         // that buffer each iteration, so batching would cause
                         // all passes to see the last pass's data. A filter
                         // with a target kept from frame to frame is left so,
@@ -1359,7 +1359,7 @@ impl PassBuffer {
         }
     }
 
-    /// Get the current write texture view â€” always the one not being read.
+    /// Get the current write texture view — always the one not being read.
     pub fn write_view(&self) -> &wgpu::TextureView {
         if self.read_idx == 0 {
             self.view_b.as_ref().unwrap_or(&self.view_a)
@@ -1374,8 +1374,8 @@ impl PassBuffer {
     /// Unconditional, including for non-persistent buffers: the read and write
     /// views must never be the same texture, or the pass that targets it binds
     /// it as both a colour attachment and a sampled resource. `persistent` now
-    /// governs only whether the contents carry meaning across frames â€” which is
-    /// what the ISF key actually means â€” not the buffering strategy.
+    /// governs only whether the contents carry meaning across frames — which is
+    /// what the ISF key actually means — not the buffering strategy.
     pub fn swap(&mut self) {
         self.read_idx = 1 - self.read_idx;
     }

@@ -1,4 +1,5 @@
-//! Explicit hardware qualification; never runs in the ordinary test suite.
+//! Hardware qualification (ignored: never in the ordinary test suite) and
+//! GPU-free recovery regressions for failed copies (run with the suite).
 use crate::{
     renderer::GpuContext,
     video::{DecodedPixels, FramePlayer, LoopMode, VideoPlayer},
@@ -257,4 +258,104 @@ fn gpu_resident_picture_seek_pool_and_fallback() {
         .fallback_reason
         .unwrap()
         .contains("Ping-pong"));
+}
+
+// Recovery regressions for failed or timed-out GPU copies. These need no GPU
+// and run in the ordinary Windows test suite.
+
+#[test]
+fn a_retained_decoder_frame_references_its_buffers() {
+    use ffmpeg_next as ffmpeg;
+    let frame = ffmpeg::util::frame::video::Video::new(ffmpeg::format::Pixel::NV12, 16, 16);
+    // SAFETY: reads of a valid, owned frame's buffer references.
+    let buffer = unsafe { (*frame.as_ptr()).buf[0] };
+    assert!(!buffer.is_null());
+    let count = || unsafe { ffmpeg::ffi::av_buffer_get_ref_count(buffer) };
+    assert_eq!(count(), 1);
+    // `clone` copies into a buffer of its own: it does not keep this one.
+    let copied = frame.clone();
+    assert_eq!(count(), 1, "Video::clone holds no reference");
+    drop(copied);
+    let held = super::referenced(&frame).unwrap();
+    assert_eq!(count(), 2, "the retained frame shares the decoder's buffer");
+    assert_eq!(unsafe { (*(*held.as_ptr()).buf[0]).data }, unsafe {
+        (*buffer).data
+    });
+    drop(held);
+    assert_eq!(count(), 1, "released with the retired copy");
+}
+
+#[test]
+fn retirement_ends_when_the_signal_fails_again() {
+    use std::{cell::Cell, time::Duration};
+    let resignalled = Cell::new(false);
+    let outcome = super::await_retirement(
+        false,
+        || {
+            resignalled.set(true);
+            false
+        },
+        || false,
+        Duration::from_secs(60),
+        Duration::from_millis(1),
+    );
+    assert!(
+        resignalled.get(),
+        "an unsignalled copy is signalled once more"
+    );
+    assert_eq!(
+        outcome,
+        super::Retirement::Leaked,
+        "and never waited for forever"
+    );
+}
+
+#[test]
+fn a_resignalled_copy_is_released_once_complete() {
+    use std::{cell::Cell, time::Duration};
+    let polls = Cell::new(0);
+    let outcome = super::await_retirement(
+        false,
+        || true,
+        || {
+            polls.set(polls.get() + 1);
+            polls.get() >= 3
+        },
+        Duration::from_secs(60),
+        Duration::from_millis(1),
+    );
+    assert_eq!(outcome, super::Retirement::Released);
+    assert_eq!(polls.get(), 3);
+}
+
+#[test]
+fn a_copy_that_never_completes_is_leaked_after_the_limit() {
+    use std::time::{Duration, Instant};
+    let started = Instant::now();
+    let outcome = super::await_retirement(
+        true,
+        || panic!("a signalled copy is not signalled again"),
+        || false,
+        Duration::from_millis(20),
+        Duration::from_millis(1),
+    );
+    assert_eq!(outcome, super::Retirement::Leaked);
+    assert!(started.elapsed() < Duration::from_secs(5));
+}
+
+#[test]
+fn a_failed_copy_regains_event_waiting() {
+    use std::os::windows::io::AsRawHandle;
+    assert!(
+        super::renewed(None, true).is_some(),
+        "the event a failed copy took is made anew"
+    );
+    assert!(
+        super::renewed(None, false).is_none(),
+        "the polling fallback chosen for tests stays chosen"
+    );
+    let event = super::CopyCompletion::new().expect("native completion event");
+    let raw = event.0.as_raw_handle();
+    let kept = super::renewed(Some(event), true).unwrap();
+    assert_eq!(kept.0.as_raw_handle(), raw, "a live event is kept");
 }

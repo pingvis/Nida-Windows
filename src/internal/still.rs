@@ -68,7 +68,7 @@ struct Place(Arc<AtomicUsize>);
 impl Place {
     fn take(under_way: &Arc<AtomicUsize>) -> Option<Self> {
         under_way
-            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| {
+            .try_update(Ordering::SeqCst, Ordering::SeqCst, |n| {
                 (n < MOST_AT_ONCE).then_some(n + 1)
             })
             .ok()

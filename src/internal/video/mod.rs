@@ -1750,11 +1750,11 @@ fn video_decode_thread<P: FramePlayer>(
             pacing_trace::emit("schedule_reset", late.as_secs_f64(), interval.as_secs_f64());
         }
         decode_clock.wake(wake, interval);
-        let woke = was_suspended && !player.playback().suspended;
+        let resumed = was_suspended && !player.playback().suspended;
         was_suspended = player.playback().suspended;
         player
             .playback()
-            .set_chase_transport(inboxes.chase.take(woke));
+            .set_chase_transport(inboxes.chase.take(resumed));
         player.playback().set_modulation(inboxes.modulation.take());
         player.playback().ticks_every = every.as_secs_f64();
 
@@ -3440,8 +3440,10 @@ impl VideoPlayer {
         } else {
             self.seek_file(time_secs)?;
             self.sought = Some((time_secs, 0.0));
-            self.early = EARLY_AT_FIRST;
         }
+        // Either way the playhead was placed from outside: the frame nearest
+        // it shows, as after any seek (see `settle`).
+        self.early = EARLY_AT_FIRST;
         self.playback.position = time_secs;
         // The playhead moves on from the time sought, not from the last
         // tick before it: the frame there shows, not the one after.
