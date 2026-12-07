@@ -449,22 +449,15 @@ impl Deck {
                 | wgpu::TextureUsages::COPY_SRC,
             view_formats: &[],
         });
-        let texture_b = context.device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("Deck Texture B (Linear)"),
-            size: wgpu::Extent3d {
-                width,
-                height,
-                depth_or_array_layers: 1,
-            },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: context.compositing_format,
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+        // The effect chain's second target: made the deck's size once
+        // it has an effect (see `Deck::fit_texture_b`).
+        let texture_b = super::render::standby_texture(
+            context,
+            wgpu::TextureUsages::RENDER_ATTACHMENT
                 | wgpu::TextureUsages::TEXTURE_BINDING
                 | wgpu::TextureUsages::COPY_SRC,
-            view_formats: &[],
-        });
+            "Deck Texture B (Linear)",
+        );
         let texture_view = texture.create_view(&wgpu::TextureViewDescriptor::default());
         let texture_b_view = texture_b.create_view(&wgpu::TextureViewDescriptor::default());
 
@@ -1427,22 +1420,15 @@ impl Deck {
         });
         let texture_view = texture.create_view(&wgpu::TextureViewDescriptor::default());
 
-        let texture_b = context.device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("Deck Texture B"),
-            size: wgpu::Extent3d {
-                width,
-                height,
-                depth_or_array_layers: 1,
-            },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: context.compositing_format,
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+        // The effect chain's second target: made the deck's size once
+        // it has an effect (see `Deck::fit_texture_b`).
+        let texture_b = super::render::standby_texture(
+            context,
+            wgpu::TextureUsages::RENDER_ATTACHMENT
                 | wgpu::TextureUsages::TEXTURE_BINDING
                 | wgpu::TextureUsages::COPY_SRC,
-            view_formats: &[],
-        });
+            "Deck Texture B",
+        );
         let texture_b_view = texture_b.create_view(&wgpu::TextureViewDescriptor::default());
         log::debug!(
             "[SOURCE LOAD] Deck textures {width}x{height}: {:.1} ms",
@@ -1810,23 +1796,16 @@ impl Deck {
         });
         let texture_view = texture.create_view(&wgpu::TextureViewDescriptor::default());
 
-        let texture_b = context.device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("Deck Texture B (Compute)"),
-            size: wgpu::Extent3d {
-                width,
-                height,
-                depth_or_array_layers: 1,
-            },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: context.compositing_format,
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+        // The effect chain's second target: made the deck's size once
+        // it has an effect (see `Deck::fit_texture_b`).
+        let texture_b = super::render::standby_texture(
+            context,
+            wgpu::TextureUsages::RENDER_ATTACHMENT
                 | wgpu::TextureUsages::TEXTURE_BINDING
                 | wgpu::TextureUsages::COPY_SRC
                 | wgpu::TextureUsages::COPY_DST,
-            view_formats: &[],
-        });
+            "Deck Texture B (Compute)",
+        );
         let texture_b_view = texture_b.create_view(&wgpu::TextureViewDescriptor::default());
 
         let now = Instant::now();

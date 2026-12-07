@@ -527,6 +527,8 @@ impl Deck {
         }
 
         let source_to_b = enabled_effects.len() % 2 == 1;
+        // The second target is wanted only while effects run through it.
+        self.fit_texture_b(context, !enabled_effects.is_empty());
 
         // Each pass draws only what the frame shows of the deck, when its
         // channel has worked that out; see `draw_plan`.
@@ -2122,6 +2124,45 @@ impl Deck {
         cmd_buffers.push(encoder.finish());
     }
 
+    /// Whether the deck holds its second full-size target now: only while
+    /// it has effects to ping-pong through (see [`Self::fit_texture_b`]).
+    pub fn holds_texture_b(&self) -> bool {
+        self.texture_b.size() == self.texture.size()
+    }
+
+    /// Give the effect chain's second target the deck's size when `wanted`
+    /// (effects run this frame), and give it back once the deck has no
+    /// effects at all — one only switched off keeps it, so switching it on
+    /// and off does not make and drop 66 MB at 4K each time.
+    ///
+    /// A deck with no effects never reads or writes the second target, and
+    /// most inputs in a show have none: held for each of them it doubled
+    /// what every input cost in GPU memory (soak of 6 December 2026,
+    /// finding 2).
+    pub(crate) fn fit_texture_b(&mut self, context: &GpuContext, wanted: bool) {
+        let held = self.holds_texture_b();
+        if wanted && !held {
+            self.texture_b = context.device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("Deck Texture B (Linear)"),
+                size: self.texture.size(),
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: self.texture.format(),
+                usage: self.texture.usage(),
+                view_formats: &[],
+            });
+        } else if !wanted && held && self.effects.is_empty() {
+            self.texture_b =
+                standby_texture(context, self.texture.usage(), "Deck Texture B (standby)");
+        } else {
+            return;
+        }
+        self.texture_b_view = self
+            .texture_b
+            .create_view(&wgpu::TextureViewDescriptor::default());
+    }
+
     /// Resize the deck's render targets
     /// Resize for a master of `width × height`; the deck's own textures come
     /// out at its render scale of that.
@@ -2179,20 +2220,10 @@ impl Deck {
         self.texture_view = self
             .texture
             .create_view(&wgpu::TextureViewDescriptor::default());
-        self.texture_b = context.device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("Deck Texture B (Linear)"),
-            size: wgpu::Extent3d {
-                width,
-                height,
-                depth_or_array_layers: 1,
-            },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: context.compositing_format,
-            usage,
-            view_formats: &[],
-        });
+        // The effect chain's second target: back to a single texel, made
+        // the new size by the next frame that has an effect to run. Made
+        // here at the new size beside the old, it would hold both at once.
+        self.texture_b = standby_texture(context, usage, "Deck Texture B (Linear)");
         self.texture_b_view = self
             .texture_b
             .create_view(&wgpu::TextureViewDescriptor::default());
@@ -2319,6 +2350,30 @@ pub fn get_current_date() -> [f32; 4] {
     let day = (day_of_year % 30.0) + 1.0;
 
     [year, month, day, seconds_in_day]
+}
+
+/// A single-texel stand-in for a full-size target not wanted now, in the
+/// compositing format: a texture is always there to name, and costs
+/// nothing.
+pub(crate) fn standby_texture(
+    context: &GpuContext,
+    usage: wgpu::TextureUsages,
+    label: &str,
+) -> wgpu::Texture {
+    context.device.create_texture(&wgpu::TextureDescriptor {
+        label: Some(label),
+        size: wgpu::Extent3d {
+            width: 1,
+            height: 1,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: context.compositing_format,
+        usage,
+        view_formats: &[],
+    })
 }
 
 #[cfg(test)]

@@ -784,7 +784,7 @@ impl Mixer {
         // too). One entry a frame, tiles shown or not: it is by counting
         // frames back that a late start finds its frame.
         let mut turns = Vec::new();
-        if self.tile_previews {
+        if self.tile_previews && !self.tiles_held {
             let mut queue: Vec<usize> = self
                 .tile_channels
                 .iter()

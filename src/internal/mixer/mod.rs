@@ -463,6 +463,9 @@ pub struct Mixer {
     tiled_back: usize,
     /// The channels whose tiles give way (see `frame_started_late`), by UUID.
     tile_rests: std::collections::HashMap<String, TileRest>,
+    /// Off-air tiles left undrawn, every one, while the GPU's memory is
+    /// short (see [`Mixer::hold_tiles`]).
+    tiles_held: bool,
     /// Draw each deck only where the opaque decks over it leave it showing
     /// (see [`crate::renderer::region`]). On by default; off draws every
     /// deck whole, as before, for comparing the two.
@@ -679,6 +682,7 @@ impl Mixer {
             tiled: std::collections::VecDeque::new(),
             tiled_back: 1,
             tile_rests: std::collections::HashMap::new(),
+            tiles_held: false,
             draw_visible_parts: true,
             direct_layers: true,
             merge_layer_passes: true,
@@ -1229,6 +1233,44 @@ impl Mixer {
             })
             .map(|(index, _)| index)
             .collect()
+    }
+
+    /// Leave every off-air channel's tile undrawn while `held`, each tile
+    /// showing its last picture; draw them again once not.
+    ///
+    /// For when the GPU's memory runs short. A tile drawn reads its
+    /// channel's pictures, so the OS must bring them back into the GPU's
+    /// own memory a few times a second: with thirty inputs at 4K that is
+    /// more than the card holds, and the frames of Program waited on the
+    /// traffic (8–13 fps in the soak of 6 December 2026). Undrawn, their
+    /// pictures go untouched, the OS can leave them in system memory, and
+    /// what is on air keeps the card.
+    pub fn hold_tiles(&mut self, held: bool) {
+        self.tiles_held = held;
+    }
+
+    /// Whether off-air tiles are held (see [`Self::hold_tiles`]).
+    pub fn tiles_held(&self) -> bool {
+        self.tiles_held
+    }
+
+    /// How many full-frame colour targets the show holds at its size: the
+    /// master's pair, each channel's composite (and its second target where
+    /// it needs one), each deck's (and its second where it has effects).
+    /// A floor for its GPU memory: effect buffers, sources and outputs come
+    /// on top.
+    pub fn full_frame_targets(&self) -> usize {
+        2 + self
+            .channels
+            .iter()
+            .map(|ch| {
+                1 + usize::from(ch.needs_effect_ping())
+                    + ch.decks
+                        .iter()
+                        .map(|slot| 1 + usize::from(!slot.deck.effects.is_empty()))
+                        .sum::<usize>()
+            })
+            .sum::<usize>()
     }
 
     /// Get a reference to channel by index
@@ -2429,6 +2471,164 @@ mod tests {
             mixer.channel(1).unwrap().frames_drawn(),
             4,
             "drawn every {every} frames for its tile, not every frame nor never"
+        );
+    }
+
+    /// While the GPU's memory is short every off-air tile is held: none is
+    /// drawn, whatever its turn, so its pictures go untouched and can be
+    /// left out of the GPU's own memory. A cued channel is still drawn
+    /// every frame, and the tiles are drawn again once released.
+    #[test]
+    fn held_tiles_are_not_drawn_but_a_cued_channel_is() {
+        let gpu = headless_gpu();
+        let mut mixer = Mixer::new(&gpu, 64, 64).unwrap();
+        add_solid_deck_to(&mut mixer, &gpu, 1, [1.0, 0.0, 0.0, 1.0]);
+        mixer.tile_previews = true;
+        mixer.tile_channels = vec![1];
+        let every = tile_every(60);
+        let drawn = |mixer: &Mixer| mixer.channel(1).unwrap().frames_drawn();
+
+        mixer.hold_tiles(true);
+        assert!(mixer.tiles_held());
+        for _ in 0..every * 4 {
+            render_once(&mut mixer, &gpu, &[]);
+        }
+        assert_eq!(drawn(&mixer), 0, "held");
+        for _ in 0..every * 4 {
+            render_once(&mut mixer, &gpu, &[1]);
+        }
+        assert_eq!(
+            drawn(&mixer),
+            every * 4,
+            "cued: drawn every frame, held or not"
+        );
+
+        mixer.hold_tiles(false);
+        for _ in 0..every * 4 {
+            render_once(&mut mixer, &gpu, &[]);
+        }
+        assert_eq!(drawn(&mixer), every * 4 + 4, "drawn for its tile again");
+    }
+
+    /// An input — one layer, no effects — holds one full-frame target for
+    /// its channel and one for its layer: the second of each, for effects
+    /// to ping-pong through, comes with an effect and goes with it.
+    #[test]
+    fn an_input_holds_second_targets_only_while_it_has_effects() {
+        let gpu = headless_gpu();
+        let mut mixer = Mixer::new(&gpu, 64, 64).unwrap();
+        add_solid_deck_to(&mut mixer, &gpu, 0, [1.0, 0.0, 0.0, 1.0]);
+        render_once(&mut mixer, &gpu, &[0]);
+        let ch = mixer.channel(0).unwrap();
+        assert!(!ch.holds_effect_ping(), "one layer, no effects");
+        assert!(!ch.decks[0].deck.holds_texture_b(), "no effects");
+        assert_eq!(
+            mixer.full_frame_targets(),
+            2 + 2 + 1,
+            "master pair, input, empty B"
+        );
+
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("shaders/invert.fs");
+        let shader = crate::isf::ISFShader::from_file(path).expect("a shader");
+        mixer.channel_mut(0).unwrap().decks[0]
+            .deck
+            .add_effect(crate::deck::Effect::new(&gpu, shader.clone()).expect("an effect"));
+        mixer
+            .channel_mut(0)
+            .unwrap()
+            .add_effect(crate::deck::Effect::new(&gpu, shader).expect("an effect"));
+        render_once(&mut mixer, &gpu, &[0]);
+        let ch = mixer.channel(0).unwrap();
+        assert!(ch.holds_effect_ping(), "the channel has an effect");
+        assert!(
+            ch.decks[0].deck.holds_texture_b(),
+            "the layer has an effect"
+        );
+        assert_eq!(mixer.full_frame_targets(), 2 + 4 + 1);
+
+        mixer.channel_mut(0).unwrap().decks[0].deck.effects.clear();
+        mixer.channel_mut(0).unwrap().remove_effect(0);
+        render_once(&mut mixer, &gpu, &[0]);
+        let ch = mixer.channel(0).unwrap();
+        assert!(!ch.holds_effect_ping(), "given back");
+        assert!(!ch.decks[0].deck.holds_texture_b(), "given back");
+    }
+
+    /// Two layers in a channel: the one over the other blends with a
+    /// snapshot of what is below, so the channel holds its second target.
+    #[test]
+    fn a_channel_of_two_layers_holds_its_second_target() {
+        let gpu = headless_gpu();
+        let mut mixer = Mixer::new(&gpu, 64, 64).unwrap();
+        add_solid_deck_to(&mut mixer, &gpu, 0, [1.0, 0.0, 0.0, 1.0]);
+        add_solid_deck_to(&mut mixer, &gpu, 0, [0.0, 0.0, 1.0, 0.5]);
+        render_once(&mut mixer, &gpu, &[0]);
+        assert!(mixer.channel(0).unwrap().holds_effect_ping());
+    }
+
+    /// The GPU memory a show reserves comes back down with its size. Taken
+    /// 1080p → 4K → 1080p with a dozen inputs, its 4K-era heaps were all
+    /// kept: the new 1080p targets were made while the 4K ones were alive
+    /// and were packed into the room left beside them, so not one heap
+    /// emptied (~12 GB reserved after the soak of 6 December 2026, finding
+    /// 1, against ~1 GB fresh). Where the backend keeps no account of its
+    /// allocations, there is nothing to measure.
+    #[test]
+    fn gpu_memory_reserved_returns_after_a_size_excursion() {
+        let gpu = headless_gpu();
+        let reserved = |gpu: &GpuContext| {
+            let _ = gpu.device.poll(wgpu::PollType::wait_indefinitely());
+            gpu.device
+                .generate_allocator_report()
+                .map(|r| r.total_reserved_bytes)
+        };
+        let (w, h) = (1920, 1080);
+        let mut mixer = Mixer::new(&gpu, w, h).unwrap();
+        for ch in 0..12 {
+            if ch >= mixer.channel_count() {
+                mixer.add_channel(&gpu, w, h).unwrap();
+            }
+            let deck = crate::deck::Deck::new_solid_color(&gpu, [0.5, 0.5, 0.5, 1.0], w, h)
+                .expect("solid deck");
+            mixer.channel_mut(ch).unwrap().add_deck(deck);
+        }
+        let all: Vec<usize> = (0..12).collect();
+        for _ in 0..3 {
+            render_once(&mut mixer, &gpu, &all);
+        }
+        let Some(fresh) = reserved(&gpu) else {
+            eprintln!("no allocator report on this backend: nothing to measure");
+            return;
+        };
+
+        mixer.resize(&gpu, 3840, 2160);
+        for _ in 0..3 {
+            render_once(&mut mixer, &gpu, &all);
+        }
+        let at_4k = reserved(&gpu).unwrap();
+        mixer.resize(&gpu, w, h);
+        for _ in 0..3 {
+            render_once(&mut mixer, &gpu, &all);
+        }
+        let after = reserved(&gpu).unwrap();
+        let mb = |b: u64| b / (1024 * 1024);
+        eprintln!(
+            "reserved: fresh {} MB, at 4K {} MB, back at 1080p {} MB",
+            mb(fresh),
+            mb(at_4k),
+            mb(after)
+        );
+        assert!(
+            at_4k > fresh * 2,
+            "4K reserves more: {} vs {} MB",
+            mb(at_4k),
+            mb(fresh)
+        );
+        assert!(
+            after <= fresh + fresh / 4 + 32 * 1024 * 1024,
+            "back at 1080p, {} MB reserved against {} MB fresh",
+            mb(after),
+            mb(fresh)
         );
     }
 

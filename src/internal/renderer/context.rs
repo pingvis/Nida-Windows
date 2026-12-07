@@ -24,6 +24,29 @@ pub use super::config::{
 /// their own formats and are deliberately excluded.
 pub const COLOR_PATH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 
+/// Largest suballocated GPU memory block, in bytes. Anything bigger gets a
+/// heap of its own, freed the moment the texture is.
+///
+/// wgpu's default (`MemoryHints::Performance`) packs textures into shared
+/// 128–256 MB heaps, and a heap is only given back once *every* texture in it
+/// is gone. A 4K colour target (3840×2160 `Rgba16Float`, 66 MB) leaves room
+/// for three 1080p ones beside it; going 4K → 1080p made the new 1080p
+/// targets while the 4K ones were still alive, so they landed in those gaps
+/// and pinned every 4K-era heap. With 30 inputs that kept ~12 GB reserved
+/// after the show was back at 1080p, spilled past the 8 GB card into system
+/// memory, and frames ran at 15–25 fps until the inputs were re-added (soak
+/// of 6 December 2026, finding 1). At 16 MB, every full-frame target from
+/// 1080p `Rgba16Float` up is its own allocation, so a resize gives back exactly
+/// what it replaced; smaller textures and buffers still share heaps.
+pub const SUBALLOCATED_BLOCK_MAX: u64 = 16 * 1024 * 1024;
+
+/// How the device sub-allocates GPU memory: see [`SUBALLOCATED_BLOCK_MAX`].
+pub fn memory_hints() -> wgpu::MemoryHints {
+    wgpu::MemoryHints::Manual {
+        suballocated_device_memory_block_size: 4 * 1024 * 1024..SUBALLOCATED_BLOCK_MAX,
+    }
+}
+
 fn gpu_instance_descriptor(backend_override: Option<wgpu::Backends>) -> wgpu::InstanceDescriptor {
     // Enumerating every backend also calls unused Vulkan ICDs. On hybrid Windows
     // laptops an old integrated-GPU ICD can hang there, before DX12 is selected.
@@ -452,7 +475,7 @@ impl GpuContext {
                     max_texture_dimension_2d: 16384,
                     ..wgpu::Limits::default()
                 },
-                memory_hints: wgpu::MemoryHints::default(),
+                memory_hints: memory_hints(),
                 experimental_features: wgpu::ExperimentalFeatures::default(),
                 trace: wgpu::Trace::default(),
             })
@@ -641,7 +664,7 @@ impl GpuContext {
                 max_texture_dimension_2d: 16384,
                 ..wgpu::Limits::default()
             },
-            memory_hints: wgpu::MemoryHints::default(),
+            memory_hints: memory_hints(),
             experimental_features: wgpu::ExperimentalFeatures::default(),
             trace: wgpu::Trace::default(),
         }))

@@ -523,7 +523,10 @@ pub struct Channel {
     pub composite_texture: wgpu::Texture,
     pub composite_view: wgpu::TextureView,
 
-    /// Ping-pong texture for channel effect chain
+    /// Ping-pong texture for channel effect chain, and the snapshot a deck
+    /// over another blends with: the composite's size only while the
+    /// channel has effects or more than one deck, a single texel otherwise
+    /// (see `Channel::fit_effect_ping`).
     pub effect_ping_texture: wgpu::Texture,
     pub effect_ping_view: wgpu::TextureView,
 
@@ -706,6 +709,15 @@ enum CompositeRole {
     Transitioning(f64),
 }
 
+/// What a compositing texture is used for (as
+/// `GpuContext::create_compositing_texture` makes it).
+fn compositing_usage() -> wgpu::TextureUsages {
+    wgpu::TextureUsages::RENDER_ATTACHMENT
+        | wgpu::TextureUsages::TEXTURE_BINDING
+        | wgpu::TextureUsages::COPY_SRC
+        | wgpu::TextureUsages::COPY_DST
+}
+
 impl Channel {
     /// Create a new channel
     /// Get the stable UUID for this channel
@@ -726,7 +738,12 @@ impl Channel {
         let composite_texture = context.create_compositing_texture(width, height);
         let composite_view = composite_texture.create_view(&wgpu::TextureViewDescriptor::default());
 
-        let effect_ping_texture = context.create_compositing_texture(width, height);
+        // Made the composite's size by the first render that needs it.
+        let effect_ping_texture = crate::deck::standby_texture(
+            context,
+            compositing_usage(),
+            "Channel Effect Ping (standby)",
+        );
         let effect_ping_view =
             effect_ping_texture.create_view(&wgpu::TextureViewDescriptor::default());
 
@@ -1349,6 +1366,8 @@ impl Channel {
             let bpm = audio_data.bpm.map(f64::from);
             self.tick_auto_transitions(f64::from(dt), bpm);
         }
+
+        self.fit_effect_ping(context);
 
         // Sort decks by z-index
         let mut deck_indices: Vec<usize> = (0..self.decks.len()).collect();
@@ -2307,7 +2326,13 @@ impl Channel {
         self.composite_view = self
             .composite_texture
             .create_view(&wgpu::TextureViewDescriptor::default());
-        self.effect_ping_texture = context.create_compositing_texture(width, height);
+        // Back to a single texel: made the new size by the next render
+        // that needs it, rather than here beside the old one.
+        self.effect_ping_texture = crate::deck::standby_texture(
+            context,
+            compositing_usage(),
+            "Channel Effect Ping (standby)",
+        );
         self.effect_ping_view = self
             .effect_ping_texture
             .create_view(&wgpu::TextureViewDescriptor::default());
@@ -2321,6 +2346,47 @@ impl Channel {
         for slot in &mut self.decks {
             slot.deck.resize(context, width, height);
         }
+    }
+
+    /// Whether the channel needs its second full-size target: to ping-pong
+    /// through its effects, or to snapshot what is below a deck drawn over
+    /// another. A channel holding one deck and no effects — an input, most
+    /// often — never touches it.
+    pub fn needs_effect_ping(&self) -> bool {
+        !self.effects.is_empty() || self.decks.len() > 1
+    }
+
+    /// Whether the channel holds its second full-size target now.
+    pub fn holds_effect_ping(&self) -> bool {
+        self.effect_ping_texture.size() == self.composite_texture.size()
+    }
+
+    /// Give the second target the composite's size while the channel needs
+    /// it, and give it back once it does not (see
+    /// [`Self::needs_effect_ping`]). Held for every input whatever it held,
+    /// it was a quarter of all the GPU memory 30 inputs took at 4K (soak of
+    /// 6 December 2026, finding 2).
+    fn fit_effect_ping(&mut self, context: &GpuContext) {
+        let wanted = self.needs_effect_ping();
+        let held = self.holds_effect_ping();
+        if wanted == held {
+            return;
+        }
+        self.effect_ping_texture = if wanted {
+            context.create_compositing_texture(
+                self.composite_texture.width(),
+                self.composite_texture.height(),
+            )
+        } else {
+            crate::deck::standby_texture(
+                context,
+                compositing_usage(),
+                "Channel Effect Ping (standby)",
+            )
+        };
+        self.effect_ping_view = self
+            .effect_ping_texture
+            .create_view(&wgpu::TextureViewDescriptor::default());
     }
 
     /// Add a channel effect

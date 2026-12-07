@@ -31,21 +31,47 @@ struct Sample {
     /// Nida's own memory, in bytes (its physical footprint, as Activity
     /// Monitor's Memory column).
     nida_ram: Option<u64>,
+    /// The GPU's own memory as the OS gives it to Nida: what it may keep
+    /// resident, and what it does (Windows: see [`gpu_memory_now`]).
+    gpu_memory: Option<GpuMemory>,
+}
+
+/// The GPU's own (dedicated) memory as the OS shares it out to Nida.
+///
+/// `used` past `budget` means the OS is keeping part of what Nida drew with
+/// in system memory instead, and every frame that touches it reads it over
+/// the bus: the 4K soak of 6 December 2026 ran at 8–13 fps so.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct GpuMemory {
+    /// What Nida may keep in the GPU's own memory now, in bytes.
+    pub budget: u64,
+    /// What it keeps there, in bytes.
+    pub used: u64,
+}
+
+impl GpuMemory {
+    /// How much of the budget is used, 0 upwards (1 = all of it).
+    pub fn share(self) -> f64 {
+        self.used as f64 / self.budget.max(1) as f64
+    }
 }
 
 /// The sampling thread's own: the system as last refreshed, and Nida's GPU
 /// time at the last look.
 struct Sampler {
     sys: System,
+    /// What the GPU's memory is read from (Windows: the adapter, found once).
+    gpu_memory: GpuMemoryReader,
     /// Nida's GPU time so far (nanoseconds) by client counter, and when it
     /// was read.
     nida_gpu_time: Option<(GpuTimes, Instant)>,
 }
 
 impl Sampler {
-    fn new() -> Self {
+    fn new(gpu: Option<GpuId>) -> Self {
         Self {
             sys: System::new(),
+            gpu_memory: GpuMemoryReader::new(gpu),
             nida_gpu_time: None,
         }
     }
@@ -71,6 +97,7 @@ impl Sampler {
             gpu_busy: gpu_busy_now(),
             nida_gpu,
             nida_ram: own_footprint(),
+            gpu_memory: self.gpu_memory.read(),
         }
     }
 }
@@ -96,13 +123,18 @@ impl Default for SystemMonitor {
 
 impl SystemMonitor {
     pub fn new() -> Self {
+        Self::watching(None)
+    }
+
+    /// A monitor that also watches `gpu`'s memory (see [`GpuMemory`]).
+    pub fn watching(gpu: Option<GpuId>) -> Self {
         let shared = Arc::new(Mutex::new(Sample::default()));
         let (stop, stopped) = mpsc::channel::<()>();
         let into = Arc::clone(&shared);
         let started = std::thread::Builder::new()
             .name("system-monitor".into())
             .spawn(move || {
-                let mut sampler = Sampler::new();
+                let mut sampler = Sampler::new(gpu);
                 loop {
                     let sample = sampler.sample();
                     if let Ok(mut shared) = into.lock() {
@@ -153,6 +185,12 @@ impl SystemMonitor {
         self.latest.nida_ram
     }
 
+    /// The GPU's own memory, as the OS shares it out to Nida; `None` where
+    /// it does not say (outside Windows, or no adapter matched).
+    pub fn gpu_memory(&self) -> Option<GpuMemory> {
+        self.latest.gpu_memory
+    }
+
     /// Total physical RAM in bytes.
     pub fn ram_total(&self) -> u64 {
         self.latest.ram_total
@@ -193,6 +231,79 @@ fn gpu_busy_now() -> Option<f32> {
 
 #[cfg(not(target_os = "macos"))]
 fn gpu_busy_now() -> Option<f32> {
+    None
+}
+
+/// Which GPU to watch: its PCI vendor and device ids, as wgpu's adapter
+/// info gives them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct GpuId {
+    pub vendor: u32,
+    pub device: u32,
+}
+
+/// Reads the GPU's memory budget and use (Windows: DXGI's
+/// `QueryVideoMemoryInfo`, the numbers the OS itself shares memory out by).
+/// Lives on the sampling thread: the adapter is found once, there.
+struct GpuMemoryReader {
+    #[cfg(target_os = "windows")]
+    adapter: Option<windows::Win32::Graphics::Dxgi::IDXGIAdapter3>,
+}
+
+impl GpuMemoryReader {
+    #[cfg(target_os = "windows")]
+    fn new(gpu: Option<GpuId>) -> Self {
+        Self {
+            adapter: gpu.and_then(dxgi_adapter),
+        }
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    fn new(_gpu: Option<GpuId>) -> Self {
+        Self {}
+    }
+
+    #[cfg(target_os = "windows")]
+    fn read(&self) -> Option<GpuMemory> {
+        use windows::Win32::Graphics::Dxgi::{
+            DXGI_MEMORY_SEGMENT_GROUP_LOCAL, DXGI_QUERY_VIDEO_MEMORY_INFO,
+        };
+        let adapter = self.adapter.as_ref()?;
+        let mut info = DXGI_QUERY_VIDEO_MEMORY_INFO::default();
+        // SAFETY: `info` is a live, writable out-parameter for the call.
+        unsafe { adapter.QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &raw mut info) }
+            .ok()?;
+        (info.Budget > 0).then_some(GpuMemory {
+            budget: info.Budget,
+            used: info.CurrentUsage,
+        })
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    #[allow(clippy::unused_self)]
+    fn read(&self) -> Option<GpuMemory> {
+        None
+    }
+}
+
+/// The DXGI adapter that is `gpu`, if one is.
+#[cfg(target_os = "windows")]
+fn dxgi_adapter(gpu: GpuId) -> Option<windows::Win32::Graphics::Dxgi::IDXGIAdapter3> {
+    use windows::core::Interface;
+    use windows::Win32::Graphics::Dxgi::{CreateDXGIFactory1, IDXGIAdapter3, IDXGIFactory1};
+    // SAFETY: plain DXGI calls on objects this function owns.
+    unsafe {
+        let factory: IDXGIFactory1 = CreateDXGIFactory1().ok()?;
+        for index in 0.. {
+            let adapter = factory.EnumAdapters1(index).ok()?;
+            let Ok(desc) = adapter.GetDesc1() else {
+                continue;
+            };
+            if desc.VendorId == gpu.vendor && desc.DeviceId == gpu.device {
+                return adapter.cast::<IDXGIAdapter3>().ok();
+            }
+        }
+    }
     None
 }
 
