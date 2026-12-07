@@ -45,6 +45,32 @@ Observation only. Nothing in the running instance was changed or restarted.
    right dock (WindowFromPoint confirmed). Clicks there do not reach Nida. It
    is probably the computer-use overlay, not the operator's normal setup.
 
+## Follow-up: the GPU-wait bursts (same day, 11:35–11:50)
+
+Capture: Nida `/api/state` slow frames polled every 200 ms, next to a
+WinEvent hook on top-level window show/hide/foreground, cursor position and
+`nvidia-smi` at 100 ms (scripts kept outside the repo).
+
+- 8-minute passive capture: one burst, ~5 s (11:39:03–11:39:08). It began
+  as the operator clicked the taskbar (Explorer's full-screen XAML host
+  window shown, then Nida made foreground again). The GPU stayed in P0 at
+  1695/7201 MHz with no throttle reason change; no other process showed GPU
+  load. A Logi Options+ popup in the same capture caused nothing.
+- Reproduced on demand: bringing Nida's control window to the foreground
+  (SetForegroundWindow) gave 10–14 slow engine frames within 4 s, every time
+  (6 of 6). Bringing Claude to the foreground gave at most one.
+- A/B of control-window present mode, three foreground switches each, run
+  twice: Immediate (as shipped) 9–14 slow frames, late up to 20 per 5 s;
+  Fifo (`SetControlVsync on`) 16–20 slow frames, late up to 29. Vsync makes
+  it worse, so the control window's present mode is not the fix. Restored
+  to off afterwards and read back (`control_vsync=false`).
+- NVIDIA Control Panel (read, not changed): G-SYNC enabled, "full screen
+  mode", main monitor 34UC89G is G-SYNC capable. Nida's TV window is a
+  borderless window covering the whole TV display, so Nida coming to the
+  foreground is plausibly the driver engaging G-SYNC for a "full screen"
+  app and reconfiguring presentation. **Hypothesis, not yet tested**: needs
+  G-SYNC off (or a Fixed-refresh profile for varda.exe) and the same A/B.
+
 ## Unresolved
 
 - A/B of the main monitor at 120 Hz vs 165 Hz with a known-frame-ID cadence
