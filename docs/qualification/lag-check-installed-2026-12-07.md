@@ -71,6 +71,26 @@ WinEvent hook on top-level window show/hide/foreground, cursor position and
   app and reconfiguring presentation. **Hypothesis, not yet tested**: needs
   G-SYNC off (or a Fixed-refresh profile for varda.exe) and the same A/B.
 
+### G-SYNC A/B (operator approved, 11:50–11:54)
+
+Same foreground test (control vsync off, as shipped), 4 s window per switch:
+
+| G-SYNC | switches | slow frames each | late max |
+|---|---|---|---|
+| on (before) | 6 | 9–14 | 9–20 |
+| **off** | 5 | **0** | **0** |
+| on (restored) | 3 | 7–12 | 7–13 |
+
+Confirmed: the bursts come from the NVIDIA driver's G-SYNC handling when
+Nida becomes the foreground app; with G-SYNC off they do not happen. G-SYNC
+was set back to "enabled, full screen mode" and the stalls returned, as
+expected. Applying the setting change itself also caused one burst
+(late 31), so do not toggle it during a show.
+
+Fix options: a per-program NVIDIA profile for `varda.exe` with Monitor
+Technology = Fixed Refresh (keeps G-SYNC for games), G-SYNC off globally,
+or — in code — Nida's installer/startup writing that profile via NvAPI DRS.
+
 ## Unresolved
 
 - A/B of the main monitor at 120 Hz vs 165 Hz with a known-frame-ID cadence
