@@ -118,7 +118,7 @@ impl Baton {
     /// thread have it before coming back for it — at most `patience` — so a
     /// thread that takes it again at once (an uncapped frame rate) cannot
     /// keep it from the other.
-    fn put_and_yield(&self, app: Box<VardaApp>, patience: Duration) {
+    pub(super) fn put_and_yield(&self, app: Box<VardaApp>, patience: Duration) {
         let mut slot = self.lock();
         slot.app = Some(app);
         self.turn.notify_all();
@@ -451,6 +451,13 @@ impl EngineThread {
         &self.baton
     }
 
+    /// The baton, for a test's thread to hold the engine as a busy engine
+    /// thread would.
+    #[cfg(test)]
+    pub(super) fn shared_baton(&self) -> Arc<Baton> {
+        Arc::clone(&self.baton)
+    }
+
     /// Ask the worker to stop without blocking the window thread. Keep this
     /// owner (and its baton) until it has ended, so a late frame's app can still
     /// be saved and its outputs finalized instead of being discarded.
@@ -539,7 +546,7 @@ const STOP_PATIENCE: Duration = Duration::from_secs(2);
 const TICK_TIMEOUT: Duration = Duration::from_millis(50);
 /// How long the engine thread lets a waiting main thread have the engine
 /// before coming back for it.
-const YIELD_PATIENCE: Duration = Duration::from_millis(4);
+pub(super) const YIELD_PATIENCE: Duration = Duration::from_millis(4);
 
 /// How long the display clock may take to look at before the log says so.
 const SLOW_CLOCK: Duration = Duration::from_millis(50);
