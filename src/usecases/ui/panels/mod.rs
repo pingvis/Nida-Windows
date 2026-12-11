@@ -21,6 +21,7 @@ mod effects;
 mod file_drop;
 mod inputs;
 mod insertion;
+mod key_stroke;
 mod layers;
 mod led;
 mod library;

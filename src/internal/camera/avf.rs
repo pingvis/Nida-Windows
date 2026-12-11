@@ -367,6 +367,7 @@ define_class!(
                             data,
                             width,
                             height,
+                            planes: None,
                         },
                         captured,
                         Some(super::CallBack {
@@ -959,6 +960,7 @@ mod tests {
         let full = CameraColour {
             range: CameraRange::Full,
             matrix: CameraMatrix::Bt709,
+            ten_bit: false,
         };
         let by_hand = unsafe { describe(&buffer, full) };
         assert_eq!(

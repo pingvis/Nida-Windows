@@ -12,6 +12,38 @@ use crate::surface::{ContentMapping, SurfaceOutputType};
 use crate::{BlendMode, ScalingMode};
 
 #[cfg(any(test, feature = "test-fixtures"))]
+impl super::OutputUI {
+    /// An output in a window of its own, named `name`, for UI tests.
+    pub fn test_window(name: &str) -> Self {
+        Self {
+            uuid: format!("out-{name}"),
+            name: name.to_string(),
+            target: crate::renderer::context::OutputTarget::Windowed,
+            target_label: "Windowed".to_string(),
+            is_windowed: true,
+            is_active: true,
+            active_duration: std::time::Duration::ZERO,
+            surface_assignments: vec![],
+            calibration_mode: crate::renderer::context::CalibrationMode::Off,
+            edge_blend_mode: crate::renderer::edge_blend::EdgeBlendMode::default(),
+            edge_blend: crate::renderer::edge_blend::EdgeBlendConfig::default(),
+            rotation: crate::renderer::context::OutputRotation::default(),
+            presentation_request: crate::engine::value::render::PresentationRequest::default(),
+            resolved_presentation: crate::engine::value::render::ResolvedPresentation::default(),
+            audio_passthrough: None,
+            delivery: None,
+            recording_file: None,
+            preview_width: 1920,
+            preview_height: 1080,
+            source: None,
+            audio_bus: None,
+            led: None,
+            held_frames: 0,
+        }
+    }
+}
+
+#[cfg(any(test, feature = "test-fixtures"))]
 impl SurfaceUI {
     /// An axis-aligned quad surface with no warp, for UI tests.
     ///
@@ -69,6 +101,7 @@ impl UIData {
             camera_colour: None,
             camera_lowest_latency: None,
             camera_signal: None,
+            stream: None,
             camera_id: None,
             camera_mode: None,
             camera_profile: None,
@@ -141,6 +174,7 @@ impl UIData {
             camera_colour: None,
             camera_lowest_latency: None,
             camera_signal: None,
+            stream: None,
             camera_id: None,
             camera_mode: None,
             camera_profile: None,
@@ -213,6 +247,7 @@ impl UIData {
             camera_colour: None,
             camera_lowest_latency: None,
             camera_signal: None,
+            stream: None,
             camera_id: None,
             camera_mode: None,
             camera_profile: None,
@@ -263,6 +298,7 @@ impl UIData {
             camera_colour: None,
             camera_lowest_latency: None,
             camera_signal: None,
+            stream: None,
             camera_id: None,
             camera_mode: None,
             camera_profile: None,
@@ -509,6 +545,7 @@ impl UIData {
             gpu_utilization: 45.0,
             gpu_utilization_measured: true,
             late_frames: 0,
+            held_output: None,
             nida_gpu: Some(38.0),
             nida_ram: Some(3 * 1024 * 1024 * 1024),
             cpu_usage: 25.0,

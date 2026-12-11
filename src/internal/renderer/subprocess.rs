@@ -2924,7 +2924,7 @@ impl FfmpegSubprocess {
         let audio = finalize_audio(prepared, url.to_string())?;
 
         Ok(Self {
-            child: Some(child),
+            child: Some(outgoing(child)),
             stderr_tail,
             fanout: None,
             rate_plan: None,
@@ -3043,7 +3043,7 @@ impl FfmpegSubprocess {
         let audio = finalize_audio(prepared, name.to_string())?;
 
         Ok(Self {
-            child: Some(child),
+            child: Some(outgoing(child)),
             stderr_tail,
             fanout: None,
             rate_plan: None,
@@ -3153,7 +3153,7 @@ impl FfmpegSubprocess {
         let audio = finalize_audio(prepared, label.clone())?;
 
         Ok(Self {
-            child: Some(child),
+            child: Some(outgoing(child)),
             stderr_tail,
             fanout: None,
             rate_plan: None,
@@ -3395,7 +3395,7 @@ impl FfmpegSubprocess {
         let audio = finalize_audio(prepared, label.clone())?;
 
         Ok(Self {
-            child: Some(child),
+            child: Some(outgoing(child)),
             stderr_tail,
             fanout: Some(fanout),
             native,
@@ -3817,7 +3817,7 @@ impl FfmpegSubprocess {
         let audio = finalize_audio(prepared, name.to_string())?;
 
         Ok(Self {
-            child: Some(child),
+            child: Some(outgoing(child)),
             stderr_tail,
             fanout: None,
             rate_plan: None,
@@ -4124,6 +4124,7 @@ impl FfmpegSubprocess {
             //    which unblocks the write and lets the thread exit.
             let mut child = self.child.take();
             if let Some(process) = child.as_mut() {
+                outgoing_ended(process);
                 let _ = process.kill();
                 // Gone at once, as a killed process is: reaped here, so a
                 // stream started right after it finds its port free.
@@ -4297,6 +4298,92 @@ impl FfmpegSubprocess {
     pub fn label(&self) -> &str {
         &self.label
     }
+}
+
+/// The encoders of outgoing streams now running, by process: ended when
+/// Nida quits (see [`end_outgoing_streams`]). Not recordings', which finish
+/// their files by themselves once their input ends.
+#[cfg(unix)]
+type OutgoingProcess = u32;
+#[cfg(windows)]
+type OutgoingProcess = (u32, std::os::windows::io::OwnedHandle);
+static OUTGOING: std::sync::Mutex<Vec<OutgoingProcess>> = std::sync::Mutex::new(Vec::new());
+
+/// `child` noted as an outgoing stream's encoder.
+fn outgoing(child: Child) -> Child {
+    if let Ok(mut running) = OUTGOING.lock() {
+        #[cfg(unix)]
+        running.push(child.id());
+        #[cfg(windows)]
+        {
+            use std::os::windows::io::AsHandle;
+            match child.as_handle().try_clone_to_owned() {
+                Ok(handle) => running.push((child.id(), handle)),
+                Err(error) => {
+                    log::warn!("Could not retain outgoing stream encoder handle: {error}");
+                }
+            }
+        }
+    }
+    child
+}
+
+/// `child` is being ended by its own stop: no longer one to end at a quit.
+fn outgoing_ended(child: &Child) {
+    if let Ok(mut running) = OUTGOING.lock() {
+        #[cfg(unix)]
+        running.retain(|pid| *pid != child.id());
+        #[cfg(windows)]
+        running.retain(|(pid, _)| *pid != child.id());
+    }
+}
+
+/// End every outgoing stream's encoder still running — at a quit.
+///
+/// A quit from macOS (⌘Q, the Dock) ends the process as its event loop
+/// does: no output is let go of, and no encoder told to stop. One that
+/// still waits for its viewer — an SRT output listening, nobody connected —
+/// is not reading its input and never learns that Nida has gone: it stayed,
+/// holding its port, and the next Nida's SRT output could not listen on it
+/// (checked 9 Dec 2026: such an ffmpeg, its input ended, was still there).
+/// How many were ended.
+pub fn end_outgoing_streams() -> usize {
+    let running = OUTGOING
+        .lock()
+        .map(|mut running| std::mem::take(&mut *running))
+        .unwrap_or_default();
+    end_processes(&running)
+}
+
+/// End the children registered when their encoders were started.
+fn end_processes(processes: &[OutgoingProcess]) -> usize {
+    #[cfg(windows)]
+    use std::os::windows::io::AsRawHandle;
+
+    processes
+        .iter()
+        .filter(|process| {
+            #[cfg(unix)]
+            {
+                // Safety: a signal to a child of ours, not yet waited for (it is
+                // taken off the list as its own stop ends it): its number is
+                // not another process's.
+                libc::pid_t::try_from(**process)
+                    .is_ok_and(|pid| unsafe { libc::kill(pid, libc::SIGKILL) == 0 })
+            }
+            #[cfg(windows)]
+            {
+                // SAFETY: this is an owned duplicate of the original child's
+                // process handle. Even after exit it cannot refer to a reused PID.
+                unsafe {
+                    windows_sys::Win32::System::Threading::TerminateProcess(
+                        process.1.as_raw_handle(),
+                        1,
+                    ) != 0
+                }
+            }
+        })
+        .count()
 }
 
 impl Drop for FfmpegSubprocess {
@@ -4516,6 +4603,85 @@ mod tests {
             output.kill_process();
             output.stop();
         }
+    }
+
+    /// An outgoing stream's encoder that Nida's quit would leave behind —
+    /// waiting for a viewer, not reading its input — is ended at the quit;
+    /// one its own stop has ended already is no longer on the list.
+    #[cfg(unix)]
+    #[test]
+    fn a_quit_ends_the_encoders_of_outgoing_streams() {
+        let waiting = || {
+            std::process::Command::new("sleep")
+                .arg("60")
+                .spawn()
+                .expect("a process to stand for an encoder")
+        };
+        let mut left = outgoing(waiting());
+        let mut stopped = outgoing(waiting());
+        // Its own stop: taken off the list, ended there.
+        outgoing_ended(&stopped);
+        stopped.kill().expect("ended by its stop");
+        stopped.wait().expect("waited for");
+        let listed = |child: &Child| OUTGOING.lock().unwrap().contains(&child.id());
+        assert!(listed(&left) && !listed(&stopped));
+        // (Ended as the quit ends those on the list — this one alone: other
+        // tests' encoders are on that list too, and are theirs to end.)
+        outgoing_ended(&left);
+        assert_eq!(end_processes(&[left.id()]), 1);
+        let began = std::time::Instant::now();
+        let status = left.wait().expect("waited for");
+        assert!(!status.success(), "ended, not run out");
+        assert!(began.elapsed() < std::time::Duration::from_secs(5));
+        assert!(!listed(&left));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "subprocess fixture for the outgoing encoder quit test"]
+    fn wait_as_outgoing_encoder() {
+        if std::env::var_os("NIDA_TEST_WAIT_AS_ENCODER").is_some() {
+            let _ = std::io::Read::read(&mut std::io::stdin().lock(), &mut [0]);
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn quit_terminates_the_registered_windows_child() {
+        let (_, module) = module_path!().split_once("::").unwrap();
+        let test_name = format!("{module}::wait_as_outgoing_encoder");
+        let mut child = outgoing(
+            Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", &test_name, "--ignored"])
+                .env("NIDA_TEST_WAIT_AS_ENCODER", "1")
+                .stdin(Stdio::piped())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+                .unwrap(),
+        );
+        let process = {
+            let mut running = OUTGOING.lock().unwrap();
+            running
+                .iter()
+                .position(|(pid, _)| *pid == child.id())
+                .map(|index| running.swap_remove(index))
+        };
+        let ended = process.map_or(0, |process| end_processes(&[process]));
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        let status = loop {
+            if let Some(status) = child.try_wait().unwrap() {
+                break Some(status);
+            }
+            if std::time::Instant::now() >= deadline {
+                let _ = child.kill();
+                let _ = child.wait();
+                break None;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        };
+        assert_eq!(ended, 1);
+        assert!(status.is_some_and(|status| status.code() == Some(1)));
     }
 
     /// Threads that end in time are joined; one that never does is left,

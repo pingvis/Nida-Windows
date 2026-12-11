@@ -319,6 +319,7 @@ fn under_picture(
                             Whose::Main => None,
                             Whose::Channel(uuid) => Some(uuid.clone()),
                         },
+                        quiet: false,
                     });
                 }
             }
@@ -1258,7 +1259,7 @@ mod tests {
             .state()
             .iter()
             .filter_map(|c| match c {
-                EngineCommand::SaveStill { channel_uuid } => Some(channel_uuid.clone()),
+                EngineCommand::SaveStill { channel_uuid, .. } => Some(channel_uuid.clone()),
                 _ => None,
             })
             .collect()

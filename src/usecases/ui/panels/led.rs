@@ -937,6 +937,7 @@ mod tests {
             resolved_presentation: crate::engine::value::render::ResolvedPresentation::default(),
             audio_passthrough: None,
             delivery: None,
+            held_frames: 0,
             preview_width: 1920,
             preview_height: 1080,
             source: None,
