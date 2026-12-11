@@ -2367,7 +2367,7 @@ mod tests {
             drag_on_the_picture(&mut harness);
             assert!(moved(&harness, "fxt0"));
         }
-        assert!(strokes(&harness).is_empty());
+        assert_eq!(strokes(&harness), Vec::<Vec<[f32; 2]>>::new());
 
         // Cancel, by the picture.
         let (mut harness, _) = drawing_over_the_screen();

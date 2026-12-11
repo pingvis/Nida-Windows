@@ -2015,8 +2015,8 @@ mod tests {
     /// KJ, 8 Dec 2026, of his camera's ten-bit HEVC over SRT: "but it gets
     /// 10 bits 422 now?" — it got eight: every stream was made RGBA at
     /// eight bits on the CPU. A ten-bit stream's frame now comes as its
-    /// planes, ten bits kept, and the picture the GPU makes of them is the
-    /// one the eight-bit way gave — the same colours, bar for bar.
+    /// planes, ten bits kept. The GPU picture matches a software conversion
+    /// of the same bitstream, bar for bar.
     #[test]
     fn a_ten_bit_stream_keeps_its_bits_and_its_colours() {
         let Ok(context) = crate::renderer::context::GpuContext::new_headless() else {
@@ -2070,6 +2070,33 @@ mod tests {
         };
         let eight = frame_of(&eight);
         assert!(eight.deep.is_none(), "eight bits: RGBA, as before");
+
+        // Use the same bitstream for the colour reference. The separate
+        // eight-bit encode changes some bar values, and swscale adds
+        // layout-dependent rounding when it converts to eight-bit RGBA.
+        let reference = std::process::Command::new("ffmpeg")
+            .args(["-hide_banner", "-loglevel", "error", "-nostdin", "-i"])
+            .arg(&ten)
+            .args([
+                "-frames:v",
+                "1",
+                "-vf",
+                "scale=in_color_matrix=bt709:in_range=tv:out_range=pc:flags=bilinear,format=rgba64le",
+                "-c:v",
+                "rawvideo",
+                "-f",
+                "rawvideo",
+                "pipe:1",
+            ])
+            .output()
+            .expect("software reference");
+        assert!(
+            reference.status.success(),
+            "software reference: {}",
+            String::from_utf8_lossy(&reference.stderr)
+        );
+        assert_eq!(reference.stdout.len(), 640 * 360 * 8);
+
         DEEP.store(true, Ordering::Relaxed);
         let ten = frame_of(&ten);
         let deep = ten.deep.expect("ten bits: its planes");
@@ -2096,8 +2123,8 @@ mod tests {
         assert_eq!(context.errors.fault_count(), 0, "no GPU error");
         let light = crate::renderer::yuv_planes::tests::read(&context, &picture);
 
-        let to_light = |c: u8| {
-            let c = f32::from(c) / 255.0;
+        let to_light = |c: u16| {
+            let c = f32::from(c) / 65535.0;
             if c <= 0.04045 {
                 c / 12.92
             } else {
@@ -2109,14 +2136,15 @@ mod tests {
         for y in [100_usize, 250, 320] {
             for bar in 0..7_usize {
                 let x = bar * 640 / 7 + 45;
-                let was = &eight.data[(y * 640 + x) * 4..][..3];
+                let expected = &reference.stdout[(y * 640 + x) * 8..][..6];
                 let now = light[y * 640 + x];
-                for channel in 0..3 {
-                    let was = to_light(was[channel]);
+                for (channel, (actual, coded)) in
+                    now.iter().zip(expected.as_chunks::<2>().0).enumerate()
+                {
+                    let expected = to_light(u16::from_le_bytes(*coded));
                     assert!(
-                        (now[channel] - was).abs() < 0.02,
-                        "bar {bar} row {y} channel {channel}: {} where eight bits gave {was}",
-                        now[channel]
+                        (actual - expected).abs() < 0.02,
+                        "bar {bar} row {y} channel {channel}: {actual}, expected {expected}"
                     );
                 }
                 compared += 1;
@@ -2852,7 +2880,7 @@ mod tests {
         );
         manager.receivers[0].connected.store(true, Ordering::SeqCst);
         assert_eq!(manager.take_news(), [StreamNews::Back { url: url() }]);
-        assert!(manager.take_news().is_empty());
+        assert_eq!(manager.take_news(), Vec::<StreamNews>::new());
     }
 
     /// A stream that put a picture up and was gone again between two
@@ -2899,7 +2927,7 @@ mod tests {
         // Stopped by the operator, it has no more to say.
         *manager.receivers[0].problem.lock().unwrap() = Some("Immediate exit requested".into());
         manager.receivers[0].stop_flag.store(true, Ordering::SeqCst);
-        assert!(manager.take_news().is_empty());
+        assert_eq!(manager.take_news(), Vec::<StreamNews>::new());
     }
 
     #[test]
