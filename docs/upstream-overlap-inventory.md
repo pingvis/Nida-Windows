@@ -29,12 +29,18 @@ identified as a fork merge. The supplied upstream reply provides scope and
 intent. Record a current proposal status and an implementing commit or release
 when taking action on an individual PR.
 
-## Intake result
+## November intake
 
-The currently published upstream tip is already imported, so step 2 selects
-`2cbf818` as the comparison base. Step 3 has no incoming commits at this pin.
+The upstream tip at the time was already imported, so step 2 selected
+`2cbf818` as the comparison base. Step 3 had no incoming commits at this pin.
 When upstream publishes a newer revision, verify its branch and common
 ancestor, then start with the playback and preview interfaces in this register.
 Use Windows main as the integration branch's starting point and compare only
 the incoming change for that batch. The remaining Windows qualification work
 is tracked in the [qualification contract](live-production-qualification.md).
+
+## December intake
+
+The [December 9 integration record](windows-upstream-2026-12-09.md) pins
+upstream `39123db`, Windows main `5695c54`, and the retained Windows
+behaviors. It records the candidate's Windows results and promotion gates.
